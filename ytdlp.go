@@ -37,24 +37,25 @@ const (
 func normalizeURL(raw string, cfg *Config) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", errors.New("paste a video link first")
+		return "", badRequest(M("paste a video link first"))
 	}
 	if len(s) > 2048 {
-		return "", errors.New("that link is too long")
+		return "", badRequest(M("that link is too long"))
 	}
+	notALink := badRequest(M("that doesn't look like a valid link"))
 	if strings.ContainsAny(s, " \t\r\n\\") {
-		return "", errors.New("that doesn't look like a valid link")
+		return "", notALink
 	}
 	if !strings.Contains(s, "://") {
 		s = "https://" + s
 	}
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
-		return "", errors.New("that doesn't look like a valid link")
+		return "", notALink
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if !cfg.hostAllowed(host) {
-		return "", fmt.Errorf("links from %s are not allowed on this server", host)
+		return "", badRequest(M("links from {host} are not allowed on this server", "host", host))
 	}
 	u.Fragment = ""
 	u.RawFragment = ""
@@ -103,12 +104,10 @@ type JobSpec struct {
 	SponsorBlock   bool
 }
 
-func badRequest(msg string) error { return &apiError{400, msg} }
-
 func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 	u, err := normalizeURL(req.URL, cfg)
 	if err != nil {
-		return nil, badRequest(err.Error())
+		return nil, err
 	}
 	s := &JobSpec{
 		URL:            u,
@@ -124,7 +123,7 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 	case "audio":
 		s.Audio = true
 	default:
-		return nil, badRequest("unknown mode")
+		return nil, badRequest(M("unknown mode"))
 	}
 
 	if s.Audio {
@@ -134,7 +133,7 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 		case "m4a", "opus", "flac", "wav", "best":
 			s.AudioFormat = req.AudioFormat
 		default:
-			return nil, badRequest("unknown audio format")
+			return nil, badRequest(M("unknown audio format"))
 		}
 		switch req.AudioQuality {
 		case "", "best":
@@ -142,7 +141,7 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 		case "320", "256", "192", "160", "128", "96":
 			s.AudioQuality = req.AudioQuality + "K"
 		default:
-			return nil, badRequest("unknown audio quality")
+			return nil, badRequest(M("unknown audio quality"))
 		}
 		if s.AudioFormat != "mp3" && s.AudioFormat != "m4a" && s.AudioFormat != "opus" {
 			s.AudioQuality = "" // lossless or untouched: no bitrate to choose
@@ -153,7 +152,7 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 		default:
 			h, err := strconv.Atoi(req.Quality)
 			if err != nil || h < 1 || h > 10000 {
-				return nil, badRequest("unknown quality")
+				return nil, badRequest(M("unknown quality"))
 			}
 			s.Height = h
 		}
@@ -163,18 +162,18 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 		case "mkv":
 			s.Container = "mkv"
 		default:
-			return nil, badRequest("unknown file type")
+			return nil, badRequest(M("unknown file type"))
 		}
 		if req.VideoFormatID != "" {
 			if !formatIDRe.MatchString(req.VideoFormatID) {
-				return nil, badRequest("invalid video format id")
+				return nil, badRequest(M("invalid video format id"))
 			}
 			s.VideoFormatID = req.VideoFormatID
 		}
 		seen := map[string]bool{}
 		for _, l := range req.Subtitles {
 			if !langCodeRe.MatchString(l) {
-				return nil, badRequest("invalid subtitle language")
+				return nil, badRequest(M("invalid subtitle language"))
 			}
 			if !seen[l] {
 				seen[l] = true
@@ -182,11 +181,11 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 			}
 		}
 		if len(s.SubLangs) > 20 {
-			return nil, badRequest("too many subtitle languages")
+			return nil, badRequest(M("too many subtitle languages"))
 		}
 		if req.AutoSubtitle != "" {
 			if !langCodeRe.MatchString(req.AutoSubtitle) {
-				return nil, badRequest("invalid subtitle language")
+				return nil, badRequest(M("invalid subtitle language"))
 			}
 			s.AutoSub = req.AutoSubtitle
 		}
@@ -196,35 +195,35 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 	case req.AudioFormatID == "":
 	case req.AudioFormatID == "none":
 		if s.Audio {
-			return nil, badRequest("audio-only downloads need an audio stream")
+			return nil, badRequest(M("audio-only downloads need an audio stream"))
 		}
 		s.AudioFormatID = "none"
 	case formatIDRe.MatchString(req.AudioFormatID):
 		s.AudioFormatID = req.AudioFormatID
 	default:
-		return nil, badRequest("invalid audio format id")
+		return nil, badRequest(M("invalid audio format id"))
 	}
 	if req.AudioLang != "" {
 		if !langCodeRe.MatchString(req.AudioLang) {
-			return nil, badRequest("invalid audio language")
+			return nil, badRequest(M("invalid audio language"))
 		}
 		s.AudioLang = req.AudioLang
 	}
 
 	if s.TrimStart, err = parseTimestamp(req.TrimStart); err != nil {
-		return nil, badRequest("start time: " + err.Error())
+		return nil, badRequest(M("start time: {problem}", "problem", msgOf(err)))
 	}
 	if s.TrimEnd, err = parseTimestamp(req.TrimEnd); err != nil {
-		return nil, badRequest("end time: " + err.Error())
+		return nil, badRequest(M("end time: {problem}", "problem", msgOf(err)))
 	}
 	if s.TrimStart == 0 {
 		s.TrimStart = -1 // "0:00" is the same as no start
 	}
 	if s.TrimStart >= 0 && s.TrimEnd >= 0 && s.TrimEnd <= s.TrimStart {
-		return nil, badRequest("the end time must be after the start time")
+		return nil, badRequest(M("the end time must be after the start time"))
 	}
 	if s.TrimEnd == 0 {
-		return nil, badRequest("the end time must be after 0:00")
+		return nil, badRequest(M("the end time must be after 0:00"))
 	}
 	return s, nil
 }
@@ -236,7 +235,7 @@ func parseTimestamp(s string) (float64, error) {
 	if s == "" {
 		return -1, nil
 	}
-	bad := errors.New("use a time like 75, 1:15 or 1:02:03")
+	bad := badRequest(M("use a time like 75, 1:15 or 1:02:03"))
 	parts := strings.Split(s, ":")
 	if len(parts) > 3 {
 		return 0, bad
@@ -304,29 +303,31 @@ func (s *JobSpec) formatExpr() string {
 	}
 }
 
-func (s *JobSpec) formatDisplay() string {
+// formatDisplay names the exact streams chosen in expert mode.
+func (s *JobSpec) formatDisplay(lang string) string {
 	v, a := s.VideoFormatID, s.AudioFormatID
 	if v == "" {
-		v = "auto"
+		v = M("auto").In(lang)
 	}
 	switch a {
 	case "":
-		return v + " + auto audio"
+		return M("format {id} + auto audio", "id", v).In(lang)
 	case "none":
-		return v + ", no audio"
+		return M("format {id}, no audio", "id", v).In(lang)
 	}
-	return v + "+" + a
+	return M("format {id}", "id", v+"+"+a).In(lang)
 }
 
-func (s *JobSpec) summary() string {
+// summary describes the job in a few words, in lang.
+func (s *JobSpec) summary(lang string) string {
 	var parts []string
 	if s.Audio {
-		parts = append(parts, "Audio")
+		parts = append(parts, M("Audio").In(lang))
 		switch {
 		case s.AudioFormatID != "":
-			parts = append(parts, "format "+s.AudioFormatID)
+			parts = append(parts, M("format {id}", "id", s.AudioFormatID).In(lang))
 		case s.AudioFormat == "best":
-			parts = append(parts, "original format")
+			parts = append(parts, M("original format").In(lang))
 		}
 		if s.AudioFormat != "best" {
 			f := strings.ToUpper(s.AudioFormat)
@@ -336,25 +337,25 @@ func (s *JobSpec) summary() string {
 			parts = append(parts, f)
 		}
 	} else {
-		parts = append(parts, "Video")
+		parts = append(parts, M("Video").In(lang))
 		switch {
 		case s.VideoFormatID != "" || s.AudioFormatID != "":
-			parts = append(parts, "format "+s.formatDisplay())
+			parts = append(parts, s.formatDisplay(lang))
 		case s.Height > 0:
 			parts = append(parts, strconv.Itoa(s.Height)+"p")
 		default:
-			parts = append(parts, "best quality")
+			parts = append(parts, M("best quality").In(lang))
 		}
 		parts = append(parts, strings.ToUpper(s.Container))
 	}
 	if s.AudioLang != "" && s.AudioFormatID == "" {
-		parts = append(parts, "audio: "+s.AudioLang)
+		parts = append(parts, M("audio: {lang}", "lang", s.AudioLang).In(lang))
 	}
 	if len(s.SubLangs) > 0 || s.AutoSub != "" {
-		parts = append(parts, "subtitles")
+		parts = append(parts, M("subtitles").In(lang))
 	}
 	if s.TrimStart >= 0 || s.TrimEnd >= 0 {
-		start, end := "0:00", "end"
+		start, end := "0:00", M("end").In(lang)
 		if s.TrimStart >= 0 {
 			start = fmtClock(s.TrimStart)
 		}
@@ -364,7 +365,7 @@ func (s *JobSpec) summary() string {
 		parts = append(parts, start+"–"+end)
 	}
 	if s.SponsorBlock {
-		parts = append(parts, "no sponsors")
+		parts = append(parts, M("no sponsors").In(lang))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -541,7 +542,7 @@ func parseSelection(data []byte) (*selectionInfo, error) {
 	if err := json.Unmarshal(data, &si); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if !errors.As(err, &typeErr) {
-			return nil, errors.New("could not understand yt-dlp's output")
+			return nil, failure(M("could not understand yt-dlp's output"))
 		}
 	}
 	return &si, nil
@@ -638,7 +639,8 @@ func cleanErrorMessage(line string) string {
 	return truncateRunes(s, 500)
 }
 
-func lastErrorLine(text, fallback string) string {
+// lastErrorMsg is yt-dlp's last ERROR line in text, or fallback.
+func lastErrorMsg(text string, fallback Msg) Msg {
 	msg := ""
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(stripANSI(line))
@@ -649,7 +651,7 @@ func lastErrorLine(text, fallback string) string {
 	if msg == "" {
 		return fallback
 	}
-	return cleanErrorMessage(msg)
+	return rawMsg(cleanErrorMessage(msg))
 }
 
 // ---- Probing: "yt-dlp -J" summarized for the dashboard ----
@@ -781,7 +783,7 @@ func parseProbe(data []byte) (*ProbeResult, error) {
 	if err := json.Unmarshal(data, &info); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if !errors.As(err, &typeErr) { // odd field types are skipped, anything else is fatal
-			return nil, errors.New("could not understand yt-dlp's output")
+			return nil, failure(M("could not understand yt-dlp's output"))
 		}
 	}
 	res := &ProbeResult{
@@ -1029,7 +1031,7 @@ func (p *Prober) probe(ctx context.Context, u string) (*ProbeResult, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-wait.C:
-		return nil, &apiError{503, "the server is busy right now, try again in a minute"}
+		return nil, &userError{503, M("the server is busy right now, try again in a minute")}
 	}
 	defer func() { <-p.slots }()
 	if res := p.cached(u); res != nil {
@@ -1051,23 +1053,23 @@ func (p *Prober) probe(ctx context.Context, u string) (*ProbeResult, error) {
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		log.Printf("probe: starting yt-dlp: %v", err)
-		return nil, &apiError{500, "the server could not start yt-dlp"}
+		return nil, &userError{500, M("the server could not start yt-dlp")}
 	}
 	afterStart(cmd.Process.Pid)
 	waitErr := cmd.Wait()
 	switch {
 	case stdout.overflow:
-		return nil, &apiError{502, "the video information is too large to process"}
+		return nil, &userError{502, M("the video information is too large to process")}
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-		return nil, &apiError{504, "timed out while reading the link, try again"}
+		return nil, &userError{504, M("timed out while reading the link, try again")}
 	case waitErr != nil:
-		return nil, &apiError{502, lastErrorLine(stderr.String(), "yt-dlp could not read this link")}
+		return nil, &userError{502, lastErrorMsg(stderr.String(), M("yt-dlp could not read this link"))}
 	}
 	res, err := parseProbe(stdout.buf.Bytes())
 	if err != nil {
-		return nil, &apiError{502, err.Error()}
+		return nil, &userError{502, msgOf(err)}
 	}
 	p.store(u, res)
 	return res, nil

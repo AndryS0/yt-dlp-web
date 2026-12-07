@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,24 +12,32 @@
 <link rel="icon" type="image/png" href="{{.Base}}/static/icon.png?v={{.Version}}">
 <link rel="apple-touch-icon" href="{{.Base}}/static/icon.png?v={{.Version}}">
 <link rel="stylesheet" href="{{.Base}}/static/app.css?v={{.Version}}">
+<script type="application/json" id="i18n">{{.Catalog}}</script>
 <script defer src="{{.Base}}/static/app.js?v={{.Version}}"></script>
 </head>
 <body data-base="{{.Base}}" data-max-file="{{.MaxFileSize}}" data-max-duration="{{.MaxDuration}}">
 <header class="top">
   <div class="brand"><img src="{{.Base}}/static/icon.png?v={{.Version}}" alt="" width="28" height="28"><span>yt-dlp</span></div>
-  <div class="who" title="Signed in">{{.Login}}</div>
+  <div class="top-end">
+    <div class="ui-langs" role="group" aria-label="{{.T "Language"}}">
+      {{- range .Languages}}
+      <button type="button" class="ui-lang" data-lang="{{.Code}}" lang="{{.Code}}" title="{{.Name}}" aria-pressed="{{.Current}}">{{.Short}}</button>
+      {{- end}}
+    </div>
+    <div class="who" title="{{.T "Signed in"}}">{{.Login}}</div>
+  </div>
 </header>
 
 <main>
-  <noscript><p class="card">This page needs JavaScript.</p></noscript>
+  <noscript><p class="card">{{.T "This page needs JavaScript."}}</p></noscript>
 
   <section class="card" aria-labelledby="new-title">
-    <h1 id="new-title">Download a video</h1>
+    <h1 id="new-title">{{.T "Download a video"}}</h1>
     <form id="form" novalidate autocomplete="off">
-      <label class="sr-only" for="url">Video link</label>
+      <label class="sr-only" for="url">{{.T "Video link"}}</label>
       <div class="url-row">
-        <input id="url" type="url" inputmode="url" placeholder="Paste a YouTube link here" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go">
-        <button type="button" id="paste" class="btn">Paste</button>
+        <input id="url" type="url" inputmode="url" placeholder="{{.T "Paste a YouTube link here"}}" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go">
+        <button type="button" id="paste" class="btn">{{.T "Paste"}}</button>
       </div>
       <div id="status" class="status" role="status" aria-live="polite"></div>
 
@@ -41,104 +49,104 @@
         </div>
       </div>
 
-      <div class="seg" role="radiogroup" aria-label="What to download">
-        <label><input type="radio" name="mode" value="video" checked><span>🎬 Video</span></label>
-        <label><input type="radio" name="mode" value="audio"><span>🎵 Audio only</span></label>
+      <div class="seg" role="radiogroup" aria-label="{{.T "What to download"}}">
+        <label><input type="radio" name="mode" value="video" checked><span>🎬 {{.T "Video"}}</span></label>
+        <label><input type="radio" name="mode" value="audio"><span>🎵 {{.T "Audio only"}}</span></label>
       </div>
 
       <div class="grid" id="video-opts">
-        <label class="field">Quality
+        <label class="field">{{.T "Quality"}}
           <select id="quality"></select>
         </label>
-        <label class="field">File type
+        <label class="field">{{.T "File type"}}
           <select id="container">
-            <option value="mp4">MP4 — plays everywhere</option>
-            <option value="mkv">MKV — best quality, any codec</option>
+            <option value="mp4">{{.T "MP4 — plays everywhere"}}</option>
+            <option value="mkv">{{.T "MKV — best quality, any codec"}}</option>
           </select>
         </label>
       </div>
 
       <div class="grid" id="audio-opts" hidden>
-        <label class="field">Audio format
+        <label class="field">{{.T "Audio format"}}
           <select id="afmt">
-            <option value="mp3">MP3 — plays everywhere</option>
-            <option value="m4a">M4A (AAC) — usually no re-encoding</option>
-            <option value="opus">Opus — best quality, small</option>
-            <option value="best">Original — no conversion</option>
-            <option value="flac">FLAC — lossless container</option>
-            <option value="wav">WAV — uncompressed</option>
+            <option value="mp3">{{.T "MP3 — plays everywhere"}}</option>
+            <option value="m4a">{{.T "M4A (AAC) — usually no re-encoding"}}</option>
+            <option value="opus">{{.T "Opus — best quality, small"}}</option>
+            <option value="best">{{.T "Original — no conversion"}}</option>
+            <option value="flac">{{.T "FLAC — lossless container"}}</option>
+            <option value="wav">{{.T "WAV — uncompressed"}}</option>
           </select>
         </label>
-        <label class="field" id="aq-field">Bitrate
+        <label class="field" id="aq-field">{{.T "Bitrate"}}
           <select id="aq">
-            <option value="best">Best (variable)</option>
-            <option value="320">320 kbps</option>
-            <option value="256">256 kbps</option>
-            <option value="192">192 kbps</option>
-            <option value="128">128 kbps</option>
+            <option value="best">{{.T "Best (variable)"}}</option>
+            <option value="320">{{.T "{n} kbps" "n" 320}}</option>
+            <option value="256">{{.T "{n} kbps" "n" 256}}</option>
+            <option value="192">{{.T "{n} kbps" "n" 192}}</option>
+            <option value="128">{{.T "{n} kbps" "n" 128}}</option>
           </select>
         </label>
       </div>
       <div id="estimate" class="hint"></div>
 
       <details id="advanced">
-        <summary>Advanced settings</summary>
+        <summary>{{.T "Advanced settings"}}</summary>
         <div class="adv">
-          <label class="field">Audio track (language)
-            <select id="lang"><option value="">Default (original)</option></select>
+          <label class="field">{{.T "Audio track (language)"}}
+            <select id="lang"><option value="">{{.T "Default (original)"}}</option></select>
           </label>
           <div id="lang-hint" class="hint"></div>
 
           <div id="subs-section">
-            <div class="group-title">Subtitles <span class="muted">(embedded into the video file)</span></div>
+            <div class="group-title">{{.T "Subtitles"}} <span class="muted">{{.T "(embedded into the video file)"}}</span></div>
             <div id="subs-list" class="subs-list"></div>
-            <label class="field">Auto-generated subtitles
-              <select id="auto-sub"><option value="">None</option></select>
+            <label class="field">{{.T "Auto-generated subtitles"}}
+              <select id="auto-sub"><option value="">{{.T "None"}}</option></select>
             </label>
           </div>
 
-          <div class="group-title">Only part of the video</div>
+          <div class="group-title">{{.T "Only part of the video"}}</div>
           <div class="grid">
-            <label class="field">Start
-              <input id="t-start" type="text" inputmode="decimal" placeholder="e.g. 1:30" spellcheck="false">
+            <label class="field">{{.T "Start"}}
+              <input id="t-start" type="text" inputmode="decimal" placeholder="{{.T "e.g. {time}" "time" "1:30"}}" spellcheck="false">
             </label>
-            <label class="field">End
-              <input id="t-end" type="text" inputmode="decimal" placeholder="e.g. 4:05" spellcheck="false">
+            <label class="field">{{.T "End"}}
+              <input id="t-end" type="text" inputmode="decimal" placeholder="{{.T "e.g. {time}" "time" "4:05"}}" spellcheck="false">
             </label>
           </div>
-          <div class="hint">Leave empty to get everything. Cuts land on the nearest keyframe, so they can be off by a second or two.</div>
+          <div class="hint">{{.T "Leave empty to get everything. Cuts land on the nearest keyframe, so they can be off by a second or two."}}</div>
 
-          <div class="group-title">Extras</div>
-          <label class="check"><input type="checkbox" id="o-meta" checked><span>Embed title, artist and chapters</span></label>
-          <label class="check"><input type="checkbox" id="o-thumb"><span>Embed thumbnail / cover art</span></label>
-          <label class="check"><input type="checkbox" id="o-sb"><span>Cut out sponsor segments (SponsorBlock)</span></label>
+          <div class="group-title">{{.T "Extras"}}</div>
+          <label class="check"><input type="checkbox" id="o-meta" checked><span>{{.T "Embed title, artist and chapters"}}</span></label>
+          <label class="check"><input type="checkbox" id="o-thumb"><span>{{.T "Embed thumbnail / cover art"}}</span></label>
+          <label class="check"><input type="checkbox" id="o-sb"><span>{{.T "Cut out sponsor segments (SponsorBlock)"}}</span></label>
 
-          <div class="group-title">Exact streams <span class="muted">(for experts; overrides quality and audio track)</span></div>
+          <div class="group-title">{{.T "Exact streams"}} <span class="muted">{{.T "(for experts; overrides quality and audio track)"}}</span></div>
           <div class="grid">
-            <label class="field" id="xvideo-field">Video stream
-              <select id="xvideo"><option value="">Automatic</option></select>
+            <label class="field" id="xvideo-field">{{.T "Video stream"}}
+              <select id="xvideo"><option value="">{{.T "Automatic"}}</option></select>
             </label>
-            <label class="field">Audio stream
-              <select id="xaudio"><option value="">Automatic</option></select>
+            <label class="field">{{.T "Audio stream"}}
+              <select id="xaudio"><option value="">{{.T "Automatic"}}</option></select>
             </label>
           </div>
-          <div class="adv-foot"><button type="button" id="reset" class="btn subtle">Reset advanced settings</button></div>
+          <div class="adv-foot"><button type="button" id="reset" class="btn subtle">{{.T "Reset advanced settings"}}</button></div>
         </div>
       </details>
 
-      <button type="submit" id="go" class="btn primary">Download</button>
+      <button type="submit" id="go" class="btn primary">{{.T "Download"}}</button>
       <div id="form-msg" class="status" role="status" aria-live="polite"></div>
     </form>
   </section>
 
   <section class="card" aria-labelledby="jobs-title">
     <div class="jobs-head">
-      <h2 id="jobs-title">Your downloads</h2>
-      <span id="offline" class="offline" hidden>Reconnecting…</span>
+      <h2 id="jobs-title">{{.T "Your downloads"}}</h2>
+      <span id="offline" class="offline" hidden>{{.T "Reconnecting…"}}</span>
     </div>
     <div id="jobs"></div>
-    <div id="jobs-empty" class="empty">Nothing here yet. Paste a link above.</div>
-    <p class="hint">Finished files stay on the server for {{.Retention}}. Size limit per file: {{.MaxFileText}}.</p>
+    <div id="jobs-empty" class="empty">{{.T "Nothing here yet. Paste a link above."}}</div>
+    <p class="hint">{{.T "Finished files stay on the server for {time}. Size limit per file: {size}." "time" .Retention "size" .MaxFileText}}</p>
   </section>
 </main>
 

@@ -530,8 +530,8 @@ func TestRequestValidationAndArgs(t *testing.T) {
 			t.Errorf("audio args missing %q:\n%s", want, joined)
 		}
 	}
-	if spec.summary() != "Audio · MP3 320k" {
-		t.Errorf("summary = %q", spec.summary())
+	if spec.summary("en") != "Audio · MP3 320k" {
+		t.Errorf("summary = %q", spec.summary("en"))
 	}
 
 	spec, _ = (&JobRequest{URL: "youtu.be/x", VideoFormatID: "248", AudioFormatID: "251-1", Container: "mkv"}).validate(cfg)
@@ -641,14 +641,14 @@ func waitJob(t *testing.T, m *Manager, owner, id string, until func(JobView) boo
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, v := range m.list(owner).Jobs {
+		for _, v := range m.list(owner, "en").Jobs {
 			if v.ID == id && until(v) {
 				return v
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("job %s did not reach the expected state; jobs: %+v", id, m.list(owner).Jobs)
+	t.Fatalf("job %s did not reach the expected state; jobs: %+v", id, m.list(owner, "en").Jobs)
 	return JobView{}
 }
 
@@ -692,7 +692,7 @@ func TestJobLifecycle(t *testing.T) {
 	if v.FileName != "Fake vidéo.mp4" || v.FileSize != 4000 || v.Title != "Fake vidéo" || v.Part != 1 || v.Parts != 2 || v.ExpiresIn <= 0 {
 		t.Errorf("finished job: %+v", v)
 	}
-	if len(m.list("bob").Jobs) != 0 {
+	if len(m.list("bob", "en").Jobs) != 0 {
 		t.Error("bob can see alice's jobs")
 	}
 
@@ -954,7 +954,7 @@ func TestRAMDropsDownloadedFilesFirst(t *testing.T) {
 	if _, inRAM, used := jobStorage(m, c); !inRAM || used != 4000 {
 		t.Errorf("third job should be in RAM (used %d)", used)
 	}
-	for _, v := range m.list("alice").Jobs {
+	for _, v := range m.list("alice", "en").Jobs {
 		if v.ID == a {
 			t.Error("the saved RAM file should have been dropped")
 		}

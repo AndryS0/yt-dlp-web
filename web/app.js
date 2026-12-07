@@ -1,14 +1,50 @@
 'use strict';
 
 (function () {
+  const $ = (id) => document.getElementById(id);
   const BASE = document.body.dataset.base || '';
   const MAX_FILE = Number(document.body.dataset.maxFile) || 0;
   const MAX_DURATION = Number(document.body.dataset.maxDuration) || 0;
   const PREFS_KEY = 'yt-dlp-web:prefs:v1';
+  const LANG_COOKIE = 'ytdlpweb_lang';
   const DEFAULT_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
   const HEIGHT_NAMES = { 4320: '8K', 2160: '4K', 1440: '2K', 1080: 'Full HD', 720: 'HD' };
 
-  const $ = (id) => document.getElementById(id);
+  // ---------- translation ----------
+  // Texts are written in English and translated with the catalog the server
+  // puts into the page (web/lang/<code>.json, shared with the server).
+  // {name} inserts an argument; {name|one|other} picks the plural form for
+  // its number (Russian has three forms: one|few|many).
+
+  const LANG = document.documentElement.lang || 'en';
+  const CATALOG = (() => {
+    try { return JSON.parse($('i18n').textContent) || {}; } catch (e) { return {}; }
+  })();
+  const COMMA = LANG === 'ru'; // decimal comma
+
+  // N marks a text that is translated later, where it is shown.
+  const N = (text) => text;
+
+  function pluralIndex(n) {
+    if (LANG === 'ru') {
+      const a = Math.abs(n);
+      if (!Number.isInteger(a)) return 1;
+      if (a % 10 === 1 && a % 100 !== 11) return 0;
+      if (a % 10 >= 2 && a % 10 <= 4 && (a % 100 < 12 || a % 100 > 14)) return 1;
+      return 2;
+    }
+    return n === 1 ? 0 : 1;
+  }
+
+  function t(text, args) {
+    const s = Object.prototype.hasOwnProperty.call(CATALOG, text) && CATALOG[text] ? CATALOG[text] : text;
+    return s.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (whole, name, forms) => {
+      if (!args || !(name in args)) return whole;
+      if (forms === undefined) return String(args[name]);
+      const list = forms.split('|');
+      return list[Math.min(pluralIndex(Number(args[name])), list.length - 1)];
+    });
+  }
 
   // Builds DOM nodes. Text always goes through textContent, never innerHTML.
   function el(tag, props, children) {
@@ -28,13 +64,17 @@
 
   // ---------- formatting ----------
 
+  const UNITS = [N('B'), N('KB'), N('MB'), N('GB'), N('TB')];
+
   function fmtBytes(n) {
     if (!(n > 0)) return '';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return (i === 0 || n >= 10 ? Math.round(n) : n.toFixed(1)) + ' ' + units[i];
+    while (n >= 1024 && i < UNITS.length - 1) { n /= 1024; i++; }
+    const num = i === 0 || n >= 10 ? String(Math.round(n)) : n.toFixed(1);
+    return (COMMA ? num.replace('.', ',') : num) + ' ' + t(UNITS[i]);
   }
+
+  const zeroBytes = () => '0 ' + t('B');
 
   function fmtClock(sec) {
     sec = Math.max(0, Math.round(sec));
@@ -44,10 +84,10 @@
   }
 
   function fmtLeft(sec) {
-    if (sec >= 2 * 3600) return `${Math.round(sec / 3600)} hours`;
-    if (sec >= 3600) return 'an hour';
-    if (sec >= 120) return `${Math.round(sec / 60)} minutes`;
-    return 'a minute';
+    if (sec >= 2 * 3600) return t('in {n} hours', { n: Math.round(sec / 3600) });
+    if (sec >= 3600) return t('in an hour');
+    if (sec >= 120) return t('in {n} minutes', { n: Math.round(sec / 60) });
+    return t('in a minute');
   }
 
   function parseClock(s) {
@@ -83,8 +123,8 @@
     }
     if (!res.ok) {
       const msg = data && data.error ? data.error
-        : res.status === 403 ? 'Access denied. Check that you opened the full link you were given.'
-          : `Server error (${res.status})`;
+        : res.status === 403 ? t('Access denied. Check that you opened the full link you were given.')
+          : t('Server error ({status})', { status: res.status });
       const err = new Error(msg);
       err.status = res.status;
       throw err;
@@ -162,7 +202,7 @@
     const sel = $('quality');
     const list = heights && heights.length ? heights : DEFAULT_HEIGHTS;
     sel.replaceChildren(
-      el('option', { value: 'best', text: 'Best available' }),
+      el('option', { value: 'best', text: t('Best available') }),
       ...list.map((h) => el('option', { value: String(h), text: heightLabel(h) })));
     let pick = 'best';
     if (prefQuality !== 'best') {
@@ -177,22 +217,25 @@
     const sel = $('lang');
     const keep = sel.value;
     sel.replaceChildren(
-      el('option', { value: '', text: 'Default (original)' }),
-      ...tracks.map((t) => {
-        const orig = t.original && !/original/i.test(t.label) ? ' — original' : '';
-        return el('option', { value: t.lang, text: `${t.label}${orig} (${t.lang})` });
+      el('option', { value: '', text: t('Default (original)') }),
+      ...tracks.map((tk) => {
+        const orig = tk.original && !/original/i.test(tk.label) ? ' — ' + t('original') : '';
+        return el('option', { value: tk.lang, text: `${tk.label}${orig} (${tk.lang})` });
       }));
     setSelect(sel, keep);
-    $('lang-hint').textContent = !probe ? 'Paste a link to see which audio tracks it has.'
-      : tracks.length > 1 ? `This video has ${tracks.length} audio tracks.`
-        : 'This video has a single audio track.';
+    $('lang-hint').textContent = !probe ? t('Paste a link to see which audio tracks it has.')
+      : tracks.length > 1 ? t('This video has {n} audio tracks.', { n: tracks.length })
+        : t('This video has a single audio track.');
   }
 
   function fillSubs(subs, autos) {
     const box = $('subs-list');
     box.replaceChildren();
     if (!subs.length) {
-      box.append(el('div', { class: 'hint', text: probe ? 'No uploaded subtitles for this video.' : 'Paste a link to see which subtitles it has.' }));
+      box.append(el('div', {
+        class: 'hint',
+        text: probe ? t('No uploaded subtitles for this video.') : t('Paste a link to see which subtitles it has.'),
+      }));
     }
     for (const s of subs) {
       box.append(el('label', { class: 'check' }, [
@@ -202,7 +245,7 @@
     }
     const auto = $('auto-sub');
     auto.replaceChildren(
-      el('option', { value: '', text: autos.length ? 'None' : 'None available' }),
+      el('option', { value: '', text: autos.length ? t('None') : t('None available') }),
       ...autos.map((s) => el('option', { value: s.code, text: `${s.name || s.code} (${s.code})` })));
     auto.disabled = !autos.length;
   }
@@ -210,17 +253,17 @@
   function videoLabel(f) {
     const bits = [`${f.res ? f.res + 'p' : '?'}${f.fps > 30 ? Math.round(f.fps) : ''}`, codecName(f.vcodec) || '?', f.ext];
     if (f.hdr && f.hdr !== 'SDR') bits.push(f.hdr);
-    if (f.has_audio) bits.push('with audio');
+    if (f.has_audio) bits.push(t('with audio'));
     if (f.size) bits.push((f.size_approx ? '≈' : '') + fmtBytes(f.size));
-    else if (f.tbr) bits.push(`${Math.round(f.tbr)} kbps`);
+    else if (f.tbr) bits.push(t('{n} kbps', { n: Math.round(f.tbr) }));
     if ((f.protocol || '').startsWith('m3u8')) bits.push('HLS');
     return `${bits.join(' · ')}  [${f.id}]`;
   }
 
   function audioLabel(f) {
-    const bits = [codecName(f.acodec) || 'audio', f.ext];
-    if (f.abr) bits.push(`${Math.round(f.abr)} kbps`);
-    if (f.channels > 2) bits.push(`${f.channels} ch`);
+    const bits = [codecName(f.acodec) || t('audio'), f.ext];
+    if (f.abr) bits.push(t('{n} kbps', { n: Math.round(f.abr) }));
+    if (f.channels > 2) bits.push(t('{n} ch', { n: f.channels }));
     if (/\bdrc\b/i.test(f.note || '') || /-drc$/i.test(f.id)) bits.push('DRC');
     if (f.size) bits.push((f.size_approx ? '≈' : '') + fmtBytes(f.size));
     if ((f.protocol || '').startsWith('m3u8')) bits.push('HLS');
@@ -229,19 +272,19 @@
 
   function fillExpert(videos, audios, tracks) {
     $('xvideo').replaceChildren(
-      el('option', { value: '', text: 'Automatic' }),
+      el('option', { value: '', text: t('Automatic') }),
       ...videos.map((f) => el('option', { value: f.id, text: videoLabel(f) })));
-    const names = Object.fromEntries(tracks.map((t) => [t.lang, t.label]));
+    const names = Object.fromEntries(tracks.map((tk) => [tk.lang, tk.label]));
     const groups = new Map();
     for (const f of audios) {
       const key = f.language || '';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(f);
     }
-    const opts = [el('option', { value: '', text: 'Automatic' }), el('option', { value: 'none', text: 'No audio' })];
+    const opts = [el('option', { value: '', text: t('Automatic') }), el('option', { value: 'none', text: t('No audio') })];
     if (groups.size > 1) {
       for (const [lang, list] of groups) {
-        const label = lang ? `${names[lang] || lang} (${lang})` : 'Unknown language';
+        const label = lang ? `${names[lang] || lang} (${lang})` : t('Unknown language');
         opts.push(el('optgroup', { label }, list.map((f) => el('option', { value: f.id, text: audioLabel(f) }))));
       }
     } else {
@@ -267,7 +310,7 @@
     $('aq-field').hidden = !(af === 'mp3' || af === 'm4a' || af === 'opus');
     $('quality').disabled = !audio && !!$('xvideo').value;
     $('lang').disabled = $('lang').options.length < 2 || (xa.value !== '' && xa.value !== 'none');
-    goBtn.textContent = audio ? 'Download audio' : 'Download video';
+    goBtn.textContent = audio ? t('Download audio') : t('Download video');
     updateEstimate();
   }
 
@@ -315,7 +358,7 @@
     const dur = probe.duration || 0;
     const vids = probe.video_formats || [];
     const auds = probe.audio_formats || [];
-    const original = (probe.audio_tracks || []).find((t) => t.original);
+    const original = (probe.audio_tracks || []).find((tk) => tk.original);
     const lang = $('lang').value || (original ? original.lang : '');
     const xa = $('xaudio').value;
     const byId = (list, id) => list.find((f) => f.id === id) || null;
@@ -353,10 +396,11 @@
       box.className = 'hint';
       return;
     }
-    let text = `Estimated size: about ${fmtBytes(est)}`;
     const tooBig = MAX_FILE > 0 && est > MAX_FILE;
-    if (tooBig) text += `. That is more than this server allows (${fmtBytes(MAX_FILE)}); pick a lower quality.`;
-    box.textContent = text;
+    box.textContent = tooBig
+      ? t('Estimated size: about {size}. That is more than this server allows ({max}); pick a lower quality.',
+        { size: fmtBytes(est), max: fmtBytes(MAX_FILE) })
+      : t('Estimated size: about {size}', { size: fmtBytes(est) });
     box.className = 'hint' + (tooBig ? ' warn' : '');
   }
 
@@ -397,13 +441,13 @@
       return;
     }
     if (!looksLikeLink(u)) {
-      setStatus('That doesn’t look like a link yet.', 'error');
+      setStatus(t('That doesn’t look like a link yet.'), 'error');
       return;
     }
     const seq = ++probeSeq;
     const ctl = new AbortController();
     probeCtl = ctl;
-    setStatus('Looking up the video…', 'busy');
+    setStatus(t('Looking up the video…'), 'busy');
     try {
       const info = await post('/api/probe', { url: u }, ctl.signal);
       if (seq !== probeSeq) return;
@@ -411,7 +455,7 @@
       renderProbe();
     } catch (e) {
       if (seq !== probeSeq || e.name === 'AbortError') return;
-      setStatus(e.message + (e.status >= 500 ? '. You can still try to download it.' : ''), 'error');
+      setStatus(e.status >= 500 ? t('{error}. You can still try to download it.', { error: e.message }) : e.message, 'error');
     } finally {
       if (seq === probeSeq) probeCtl = null;
     }
@@ -422,11 +466,13 @@
     $('preview').hidden = !info;
     blocked = false;
     if (info) {
-      $('p-title').textContent = info.title || info.id || 'Untitled';
+      $('p-title').textContent = info.title || info.id || t('Untitled');
       const meta = [];
       if (info.uploader) meta.push(info.uploader);
       if (info.duration) meta.push(fmtClock(info.duration));
-      if (info.is_playlist) meta.push(info.playlist_count ? `playlist, ${info.playlist_count} videos` : 'playlist');
+      if (info.is_playlist) {
+        meta.push(info.playlist_count ? t('playlist, {n} {n|video|videos}', { n: info.playlist_count }) : t('playlist'));
+      }
       $('p-meta').textContent = meta.join(' · ');
       const img = $('thumb');
       if (info.thumbnail) {
@@ -437,10 +483,12 @@
         img.hidden = true;
       }
       let warn = '';
-      if (info.is_playlist) warn = 'This is a playlist or channel link. Open one video and copy its link instead.';
-      else if (info.is_live) warn = 'This is a live stream. It can be downloaded after the broadcast has ended.';
-      else if (info.is_upcoming) warn = 'This video has not been released yet.';
-      else if (MAX_DURATION && info.duration > MAX_DURATION) warn = `This video is longer than this server allows (${fmtClock(MAX_DURATION)}).`;
+      if (info.is_playlist) warn = t('This is a playlist or channel link. Open one video and copy its link instead.');
+      else if (info.is_live) warn = t('This is a live stream. It can be downloaded after the broadcast has ended.');
+      else if (info.is_upcoming) warn = t('This video has not been released yet.');
+      else if (MAX_DURATION && info.duration > MAX_DURATION) {
+        warn = t('This video is longer than this server allows ({time}).', { time: fmtClock(MAX_DURATION) });
+      }
       blocked = !!warn;
       setStatus(warn, warn ? 'error' : '');
     }
@@ -458,7 +506,7 @@
     ev.preventDefault();
     const u = urlIn.value.trim();
     if (!u) {
-      setFormMsg('Paste a video link first.', 'error');
+      setFormMsg(t('Paste a video link first.'), 'error');
       urlIn.focus();
       return;
     }
@@ -485,10 +533,10 @@
       sponsorblock: $('o-sb').checked,
     };
     goBtn.disabled = true;
-    setFormMsg('Adding…', 'busy');
+    setFormMsg(t('Adding…'), 'busy');
     try {
       await post('/api/jobs', payload);
-      setFormMsg('Added. Progress is shown under “Your downloads”.', 'ok');
+      setFormMsg(t('Added. Progress is shown under “Your downloads”.'), 'ok');
       savePrefs();
       refreshJobs();
     } catch (e) {
@@ -510,23 +558,25 @@
   function statusText(j) {
     switch (j.status) {
       case 'queued':
-        return j.queue_pos ? `Waiting for a free slot (#${j.queue_pos} in line)…` : 'Waiting…';
+        return j.queue_pos ? t('Waiting for a free slot (#{n} in line)…', { n: j.queue_pos }) : t('Waiting…');
       case 'running': {
-        let stage = j.stage || 'Starting';
-        if (stage !== 'Downloading') return stage + '…';
-        if (j.parts > 1) stage += ` part ${Math.min(j.part || 1, j.parts)} of ${j.parts}`;
-        const bits = [stage + (j.percent >= 0 ? ` — ${Math.floor(j.percent)}%` : '…')];
-        if (j.total > 0) bits.push(`${fmtBytes(j.downloaded) || '0 B'} of ${fmtBytes(j.total)}`);
-        if (j.speed > 0) bits.push(`${fmtBytes(j.speed)}/s`);
-        if (j.eta > 0) bits.push(`${fmtClock(j.eta)} left`);
+        // The server sends the stage already translated.
+        const stage = j.stage || t('Starting');
+        if (!j.downloading) return stage + '…';
+        const head = j.parts > 1 ? t('{stage} part {i} of {n}', { stage, i: Math.min(j.part || 1, j.parts), n: j.parts }) : stage;
+        const bits = [head + (j.percent >= 0 ? ` — ${Math.floor(j.percent)}%` : '…')];
+        if (j.total > 0) bits.push(t('{done} of {total}', { done: fmtBytes(j.downloaded) || zeroBytes(), total: fmtBytes(j.total) }));
+        if (j.speed > 0) bits.push(t('{speed}/s', { speed: fmtBytes(j.speed) }));
+        if (j.eta > 0) bits.push(t('{time} left', { time: fmtClock(j.eta) }));
         return bits.join(' · ');
       }
       case 'finished':
-        return `Ready · ${fmtBytes(j.file_size)}` + (j.expires_in > 0 ? ` · removed from the server in ${fmtLeft(j.expires_in)}` : '');
+        return t('Ready · {size}', { size: fmtBytes(j.file_size) }) +
+          (j.expires_in > 0 ? ' · ' + t('removed from the server {when}', { when: fmtLeft(j.expires_in) }) : '');
       case 'failed':
-        return 'Failed: ' + (j.error || 'unknown error');
+        return t('Failed: {error}', { error: j.error || t('unknown error') });
       case 'canceled':
-        return 'Canceled';
+        return t('Canceled');
       default:
         return j.status;
     }
@@ -547,7 +597,7 @@
   async function loadLog(id, n) {
     try {
       const data = await api(`/api/jobs/${id}/log`);
-      n.log.textContent = (data.lines || []).join('\n') || 'No output yet.';
+      n.log.textContent = (data.lines || []).join('\n') || t('No output yet.');
       n.log.scrollTop = n.log.scrollHeight;
     } catch (e) {
       n.log.textContent = e.message;
@@ -562,15 +612,15 @@
     n.bar = el('div', { class: 'bar' }, [n.fill]);
     n.info = el('div', { class: 'job-info' });
     n.save = el('a', { class: 'btn save', download: '' });
-    n.cancel = el('button', { type: 'button', class: 'btn small', text: 'Cancel' });
-    n.remove = el('button', { type: 'button', class: 'btn small', text: 'Remove' });
-    n.logBtn = el('button', { type: 'button', class: 'btn small subtle', text: 'Details' });
+    n.cancel = el('button', { type: 'button', class: 'btn small', text: t('Cancel') });
+    n.remove = el('button', { type: 'button', class: 'btn small', text: t('Remove') });
+    n.logBtn = el('button', { type: 'button', class: 'btn small subtle', text: t('Details') });
     n.log = el('pre', { class: 'log', hidden: true });
     n.cancel.addEventListener('click', () => jobAction(id, 'cancel', n.cancel));
     n.remove.addEventListener('click', () => jobAction(id, 'delete', n.remove));
     n.logBtn.addEventListener('click', () => {
       n.log.hidden = !n.log.hidden;
-      n.logBtn.textContent = n.log.hidden ? 'Details' : 'Hide details';
+      n.logBtn.textContent = n.log.hidden ? t('Details') : t('Hide details');
       if (!n.log.hidden) loadLog(id, n);
     });
     n.root = el('div', { class: 'job' }, [
@@ -600,7 +650,7 @@
     if (finished) {
       const href = `${BASE}/api/jobs/${j.id}/file`;
       if (n.save.getAttribute('href') !== href) n.save.setAttribute('href', href);
-      n.save.textContent = `💾 Save file (${fmtBytes(j.file_size)})`;
+      n.save.textContent = '💾 ' + t('Save file ({size})', { size: fmtBytes(j.file_size) });
     }
     n.cancel.hidden = !active;
     n.remove.hidden = active;
@@ -646,13 +696,16 @@
     try {
       const data = await api('/api/jobs');
       anyActive = renderJobs(data.jobs || []);
-      let server = `Server: ${data.running} downloading, ${data.queued} waiting (up to ${data.slots} at a time)`;
-      if (data.ram_max > 0) server += ` · RAM cache ${fmtBytes(data.ram_used) || '0 B'} of ${fmtBytes(data.ram_max)}`;
+      let server = t('Server: {running} downloading, {queued} waiting (up to {slots} at a time)',
+        { running: data.running, queued: data.queued, slots: data.slots });
+      if (data.ram_max > 0) {
+        server += ' · ' + t('RAM cache {used} of {max}', { used: fmtBytes(data.ram_used) || zeroBytes(), max: fmtBytes(data.ram_max) });
+      }
       $('server').textContent = server;
       $('offline').hidden = true;
     } catch (e) {
       const off = $('offline');
-      off.textContent = e.status === 403 ? e.message : 'Reconnecting…';
+      off.textContent = e.status === 403 ? e.message : t('Reconnecting…');
       off.hidden = false;
     } finally {
       inflight = false;
@@ -675,13 +728,13 @@
   if (navigator.clipboard && navigator.clipboard.readText) {
     pasteBtn.addEventListener('click', async () => {
       try {
-        const t = (await navigator.clipboard.readText()).trim();
-        if (t) {
-          urlIn.value = t;
+        const text = (await navigator.clipboard.readText()).trim();
+        if (text) {
+          urlIn.value = text;
           scheduleProbe(0);
         }
       } catch (e) {
-        setStatus('The browser blocked the clipboard. Long-press the box and choose Paste.', 'error');
+        setStatus(t('The browser blocked the clipboard. Long-press the box and choose Paste.'), 'error');
       }
     });
   } else {
@@ -720,6 +773,16 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshJobs();
   });
+  // The language choice lives in a cookie, so that the server sends the page
+  // and its messages in that language.
+  for (const b of document.querySelectorAll('.ui-lang')) {
+    b.addEventListener('click', () => {
+      if (b.dataset.lang === LANG) return;
+      document.cookie = `${LANG_COOKIE}=${b.dataset.lang}; Path=/; Max-Age=31536000; SameSite=Lax` +
+        (location.protocol === 'https:' ? '; Secure' : '');
+      location.reload();
+    });
+  }
 
   applyPrefs();
   renderProbe();

@@ -119,10 +119,11 @@ func (a *App) authenticate(r *http.Request) (user, base, rest string, ok bool) {
 }
 
 func (a *App) route(w http.ResponseWriter, r *http.Request, user, base, rest string) {
+	lang := requestLang(r)
 	switch {
 	case rest == "":
 		if allowMethods(w, r, "GET", "HEAD") {
-			a.servePage(w, user, base)
+			a.servePage(w, user, base, lang)
 		}
 	case strings.HasPrefix(rest, "static/"):
 		if allowMethods(w, r, "GET", "HEAD") {
@@ -130,13 +131,13 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, user, base, rest str
 		}
 	case rest == "api/probe":
 		if allowMethods(w, r, "POST") {
-			a.handleProbe(w, r)
+			a.handleProbe(w, r, lang)
 		}
 	case rest == "api/jobs":
 		if r.Method == http.MethodPost {
-			a.handleCreateJob(w, r, user)
+			a.handleCreateJob(w, r, user, lang)
 		} else if allowMethods(w, r, "GET", "HEAD", "POST") {
-			writeJSON(w, http.StatusOK, a.jobs.list(user))
+			writeJSON(w, http.StatusOK, a.jobs.list(user, lang))
 		}
 	case strings.HasPrefix(rest, "api/jobs/"):
 		id, action, _ := strings.Cut(strings.TrimPrefix(rest, "api/jobs/"), "/")
@@ -147,13 +148,13 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, user, base, rest str
 		switch action {
 		case "file":
 			if allowMethods(w, r, "GET", "HEAD") {
-				a.handleFile(w, r, user, id)
+				a.handleFile(w, r, user, id, lang)
 			}
 		case "log":
 			if allowMethods(w, r, "GET", "HEAD") {
 				lines, err := a.jobs.logLines(user, id)
 				if err != nil {
-					writeError(w, err)
+					writeError(w, lang, err)
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string][]string{"lines": lines})
@@ -169,7 +170,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, user, base, rest str
 				err = a.jobs.remove(user, id)
 			}
 			if err != nil {
-				writeError(w, err)
+				writeError(w, lang, err)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -185,20 +186,35 @@ type pageData struct {
 	Base        string
 	Login       string
 	Version     string
+	Lang        string
+	Languages   []langChoice
+	Catalog     map[string]string // translations for the page script
 	MaxFileSize int64
 	MaxDuration int64
 	MaxFileText string
 	Retention   string
 }
 
-func (a *App) servePage(w http.ResponseWriter, user, base string) {
+// langChoice is a button of the language switch.
+type langChoice struct {
+	Code, Name, Short string
+	Current           bool
+}
+
+// T translates a text of the page; args are name, value pairs.
+func (d pageData) T(text string, args ...any) string { return tr(d.Lang, text, args...) }
+
+func (a *App) servePage(w http.ResponseWriter, user, base, lang string) {
 	data := pageData{
-		Base: base, Login: user, Version: a.assetVer,
+		Base: base, Login: user, Version: a.assetVer, Lang: lang, Catalog: catalogs[lang],
 		MaxFileSize: a.cfg.maxFileSize, MaxDuration: int64(a.cfg.maxDuration.Seconds()),
-		MaxFileText: "no limit", Retention: humanDuration(a.cfg.retention),
+		MaxFileText: M("no limit").In(lang), Retention: humanDurationIn(lang, a.cfg.retention),
 	}
 	if a.cfg.maxFileSize > 0 {
-		data.MaxFileText = humanBytes(a.cfg.maxFileSize)
+		data.MaxFileText = humanBytesIn(lang, a.cfg.maxFileSize)
+	}
+	for _, l := range languages {
+		data.Languages = append(data.Languages, langChoice{l.Code, l.Name, strings.ToUpper(l.Code), l.Code == lang})
 	}
 	var buf bytes.Buffer
 	if err := a.page.Execute(&buf, data); err != nil {
@@ -224,7 +240,7 @@ func (a *App) serveAsset(w http.ResponseWriter, name string) {
 	_, _ = w.Write(as.data)
 }
 
-func (a *App) handleProbe(w http.ResponseWriter, r *http.Request) {
+func (a *App) handleProbe(w http.ResponseWriter, r *http.Request, lang string) {
 	if !checkPost(w, r) {
 		return
 	}
@@ -236,7 +252,7 @@ func (a *App) handleProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := normalizeURL(req.URL, a.cfg)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, err.Error())
+		writeError(w, lang, err)
 		return
 	}
 	// Waiting for a free slot plus the probe itself may take longer than the
@@ -247,13 +263,13 @@ func (a *App) handleProbe(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return // the browser went away (e.g. a new link was pasted)
 		}
-		writeError(w, err)
+		writeError(w, lang, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (a *App) handleCreateJob(w http.ResponseWriter, r *http.Request, user string) {
+func (a *App) handleCreateJob(w http.ResponseWriter, r *http.Request, user, lang string) {
 	if !checkPost(w, r) {
 		return
 	}
@@ -263,33 +279,34 @@ func (a *App) handleCreateJob(w http.ResponseWriter, r *http.Request, user strin
 	}
 	spec, err := req.validate(a.cfg)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, lang, err)
 		return
 	}
 	job, err := a.jobs.submit(user, spec)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, lang, err)
 		return
 	}
-	log.Printf("job %s (%s): queued: %s", job.ID[:8], user, job.Summary)
+	log.Printf("job %s (%s): queued: %s", job.ID[:8], user, spec.summary(defaultLang))
 	writeJSON(w, http.StatusCreated, map[string]string{"id": job.ID})
 }
 
-func (a *App) handleFile(w http.ResponseWriter, r *http.Request, user, id string) {
+func (a *App) handleFile(w http.ResponseWriter, r *http.Request, user, id, lang string) {
 	path, name, err := a.jobs.filePath(user, id)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, lang, err)
 		return
 	}
+	gone := M("the file is no longer on the server").In(lang)
 	f, err := os.Open(path)
 	if err != nil {
-		jsonError(w, http.StatusGone, "the file is no longer on the server")
+		jsonError(w, http.StatusGone, gone)
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		jsonError(w, http.StatusGone, "the file is no longer on the server")
+		jsonError(w, http.StatusGone, gone)
 		return
 	}
 	h := w.Header()
@@ -416,10 +433,11 @@ func jsonError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func writeError(w http.ResponseWriter, err error) {
-	var ae *apiError
-	if errors.As(err, &ae) {
-		jsonError(w, ae.status, ae.msg)
+// writeError answers with err's message for users, in lang.
+func writeError(w http.ResponseWriter, lang string, err error) {
+	var ue *userError
+	if errors.As(err, &ue) {
+		jsonError(w, ue.status, ue.msg.In(lang))
 		return
 	}
 	jsonError(w, http.StatusInternalServerError, err.Error())

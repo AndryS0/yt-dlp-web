@@ -50,27 +50,21 @@ var (
 	noSpaceRe     = regexp.MustCompile(`(?i)no space left on device|not enough space on the disk|errno 28\b`)
 	errCanceled   = errors.New("canceled")
 	errRAMFull    = errors.New("the download did not fit into the RAM cache")
-	errJobMissing = &apiError{404, "download not found"}
+	errJobMissing = &userError{404, M("download not found")}
 )
 
-// apiError carries an HTTP status and a message that is safe to show to users.
-type apiError struct {
-	status int
-	msg    string
-}
-
-func (e *apiError) Error() string { return e.msg }
+// stageDownloading is the stage in which the dashboard shows progress details.
+var stageDownloading = N("Downloading")
 
 // Job is one download. All fields are protected by Manager.mu.
 type Job struct {
-	ID      string
-	Owner   string
-	Spec    *JobSpec
-	Summary string
-	Title   string
+	ID    string
+	Owner string
+	Spec  *JobSpec
+	Title string
 
 	Status     jobStatus
-	Stage      string
+	Stage      string // English; translated when shown
 	Part       int
 	Parts      int
 	Percent    float64 // -1 = unknown
@@ -80,7 +74,7 @@ type Job struct {
 	ETA        int // seconds, -1 = unknown
 	FileName   string
 	FileSize   int64
-	Error      string
+	Error      Msg
 	Created    time.Time
 	Started    time.Time
 	Ended      time.Time
@@ -97,12 +91,12 @@ type Job struct {
 	fetched     bool  // the owner has downloaded the finished file completely
 
 	logLines     []string
-	lastError    string
-	skipReason   string
+	lastError    string // yt-dlp's last ERROR line
+	skipReason   Msg
 	cancel       context.CancelFunc
 	userCanceled bool
 	removed      bool
-	killReason   string
+	killReason   Msg
 }
 
 func (j *Job) active() bool { return j.Status == statusQueued || j.Status == statusRunning }
@@ -123,27 +117,28 @@ func (j *Job) addLogLocked(line string) {
 	j.logLines = append(j.logLines, truncateRunes(line, maxLogLineLen))
 }
 
-// JobView is what the dashboard receives.
+// JobView is what the dashboard receives. Texts are in the visitor's language.
 type JobView struct {
-	ID         string    `json:"id"`
-	URL        string    `json:"url"`
-	Title      string    `json:"title"`
-	Summary    string    `json:"summary"`
-	Status     jobStatus `json:"status"`
-	Stage      string    `json:"stage,omitempty"`
-	Part       int       `json:"part,omitempty"`
-	Parts      int       `json:"parts,omitempty"`
-	Percent    float64   `json:"percent"`
-	Downloaded int64     `json:"downloaded,omitempty"`
-	Total      int64     `json:"total,omitempty"`
-	Speed      float64   `json:"speed,omitempty"`
-	ETA        int       `json:"eta"`
-	QueuePos   int       `json:"queue_pos,omitempty"`
-	FileName   string    `json:"file_name,omitempty"`
-	FileSize   int64     `json:"file_size,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	Created    int64     `json:"created"`
-	ExpiresIn  int64     `json:"expires_in,omitempty"`
+	ID          string    `json:"id"`
+	URL         string    `json:"url"`
+	Title       string    `json:"title"`
+	Summary     string    `json:"summary"`
+	Status      jobStatus `json:"status"`
+	Stage       string    `json:"stage,omitempty"`
+	Downloading bool      `json:"downloading,omitempty"` // the stage with progress details
+	Part        int       `json:"part,omitempty"`
+	Parts       int       `json:"parts,omitempty"`
+	Percent     float64   `json:"percent"`
+	Downloaded  int64     `json:"downloaded,omitempty"`
+	Total       int64     `json:"total,omitempty"`
+	Speed       float64   `json:"speed,omitempty"`
+	ETA         int       `json:"eta"`
+	QueuePos    int       `json:"queue_pos,omitempty"`
+	FileName    string    `json:"file_name,omitempty"`
+	FileSize    int64     `json:"file_size,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	Created     int64     `json:"created"`
+	ExpiresIn   int64     `json:"expires_in,omitempty"`
 }
 
 type JobList struct {
@@ -208,7 +203,7 @@ func (m *Manager) submit(owner string, spec *JobSpec) (*Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, &apiError{503, "the server is shutting down"}
+		return nil, &userError{503, M("the server is shutting down")}
 	}
 	active := 0
 	for _, j := range m.jobs {
@@ -217,16 +212,16 @@ func (m *Manager) submit(owner string, spec *JobSpec) (*Job, error) {
 		}
 	}
 	if active >= m.cfg.MaxActiveJobsPerUser {
-		return nil, &apiError{429, fmt.Sprintf("you already have %d downloads in progress; wait until one finishes", active)}
+		return nil, &userError{429, M("you already have {n} {n|download|downloads} in progress; wait until one finishes", "n", active)}
 	}
 	if len(m.queue) >= m.cfg.MaxQueuedJobs {
-		return nil, &apiError{503, "the queue is full right now, try again in a few minutes"}
+		return nil, &userError{503, M("the queue is full right now, try again in a few minutes")}
 	}
 	if len(m.jobs) >= maxJobsInMemory && !m.evictOldestEndedLocked() {
-		return nil, &apiError{503, "too many downloads on the server, try again later"}
+		return nil, &userError{503, M("too many downloads on the server, try again later")}
 	}
 	j := &Job{
-		ID: newJobID(), Owner: owner, Spec: spec, Summary: spec.summary(), Title: spec.Title,
+		ID: newJobID(), Owner: owner, Spec: spec, Title: spec.Title,
 		Status: statusQueued, Percent: -1, ETA: -1, Created: time.Now(),
 	}
 	j.home, j.work = m.diskHome(j), m.diskWork(j)
@@ -283,7 +278,7 @@ func (m *Manager) worker() {
 		j.cancel = cancel
 		j.Status = statusRunning
 		j.Started = time.Now()
-		j.Stage = "Starting"
+		j.Stage = N("Starting")
 		m.mu.Unlock()
 
 		name, size, err := m.download(ctx, j)
@@ -343,12 +338,12 @@ func (m *Manager) keepOrSpill(j *Job, name string, size int64) error {
 	}
 	if err := os.MkdirAll(diskHome, 0o750); err != nil {
 		log.Printf("job %s: %v", j.ID[:8], err)
-		return errors.New("the server could not create a download folder")
+		return failure(M("the server could not create a download folder"))
 	}
 	if err := copyFile(filepath.Join(ramHome, name), filepath.Join(diskHome, name)); err != nil {
 		log.Printf("job %s: moving the file out of RAM: %v", j.ID[:8], err)
 		_ = os.RemoveAll(diskHome)
-		return errors.New("the server could not save the file")
+		return failure(M("the server could not save the file"))
 	}
 	m.mu.Lock()
 	j.home, j.inRAM = diskHome, false
@@ -362,7 +357,7 @@ func (m *Manager) keepOrSpill(j *Job, name string, size int64) error {
 // fetchInfo runs "yt-dlp -J" with the job's format selection.
 func (m *Manager) fetchInfo(ctx context.Context, j *Job) ([]byte, *selectionInfo, error) {
 	m.mu.Lock()
-	j.Stage = "Checking the video"
+	j.Stage = N("Checking the video")
 	m.mu.Unlock()
 	cmd := exec.CommandContext(ctx, m.cfg.YtDlpPath, j.Spec.infoArgs(m.cfg)...)
 	cmd.Dir = m.cfg.downloadDir
@@ -377,7 +372,7 @@ func (m *Manager) fetchInfo(ctx context.Context, j *Job) ([]byte, *selectionInfo
 			return nil, nil, m.stopError(ctx, j)
 		}
 		log.Printf("job %s: starting yt-dlp: %v", j.ID[:8], err)
-		return nil, nil, errors.New("the server could not start yt-dlp")
+		return nil, nil, failure(M("the server could not start yt-dlp"))
 	}
 	afterStart(cmd.Process.Pid)
 	waitErr := cmd.Wait()
@@ -386,14 +381,14 @@ func (m *Manager) fetchInfo(ctx context.Context, j *Job) ([]byte, *selectionInfo
 		return nil, nil, m.stopError(ctx, j)
 	}
 	if stdout.overflow {
-		return nil, nil, errors.New("the video information is too large to process")
+		return nil, nil, failure(M("the video information is too large to process"))
 	}
 	if waitErr != nil {
 		m.mu.Lock()
 		msg := j.lastError
 		m.mu.Unlock()
 		if msg == "" {
-			msg = "yt-dlp could not read this link"
+			return nil, nil, failure(M("yt-dlp could not read this link"))
 		}
 		return nil, nil, errors.New(msg)
 	}
@@ -405,7 +400,7 @@ func (m *Manager) fetchInfo(ctx context.Context, j *Job) ([]byte, *selectionInfo
 	// "-J" ignores --match-filters, so check those limits here.
 	if sel.IsLive || sel.LiveStatus == "is_live" || sel.LiveStatus == "is_upcoming" ||
 		(m.cfg.maxDuration > 0 && sel.Duration > m.cfg.maxDuration.Seconds()) {
-		return nil, nil, errors.New(m.skipMessage())
+		return nil, nil, failure(m.skipMessage())
 	}
 	m.mu.Lock()
 	if j.Title == "" {
@@ -505,9 +500,9 @@ func (m *Manager) moveToDisk(j *Job) []string {
 	m.setRAMHeldLocked(j, 0)
 	j.home, j.work = m.diskHome(j), m.diskWork(j)
 	j.inRAM, j.ramRun, j.ramOverflow = false, false, false
-	j.lastError, j.skipReason = "", ""
+	j.lastError, j.skipReason = "", Msg{}
 	j.Part, j.Percent, j.Downloaded, j.Total, j.Speed, j.ETA = 0, -1, 0, 0, 0, -1
-	j.Stage = "Continuing on disk"
+	j.Stage = N("Continuing on disk")
 	j.addLogLocked("[yt-dlp-web] the download outgrew the RAM cache, starting again on disk")
 	log.Printf("job %s (%s): outgrew the RAM cache, retrying on disk", j.ID[:8], j.Owner)
 	return stale
@@ -524,7 +519,7 @@ func (m *Manager) run(ctx context.Context, j *Job, info []byte) (string, int64, 
 		}
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			log.Printf("job %s: %v", j.ID[:8], err)
-			return "", 0, errors.New("the server could not create a download folder")
+			return "", 0, failure(M("the server could not create a download folder"))
 		}
 	}
 	cwd := home
@@ -539,7 +534,7 @@ func (m *Manager) run(ctx context.Context, j *Job, info []byte) (string, int64, 
 				return "", 0, errRAMFull
 			}
 			log.Printf("job %s: %v", j.ID[:8], err)
-			return "", 0, errors.New("the server could not save the video information")
+			return "", 0, failure(M("the server could not save the video information"))
 		}
 		defer os.Remove(infoFile)
 	}
@@ -559,7 +554,7 @@ func (m *Manager) run(ctx context.Context, j *Job, info []byte) (string, int64, 
 			return "", 0, m.stopError(ctx, j)
 		}
 		log.Printf("job %s: starting yt-dlp: %v", j.ID[:8], err)
-		return "", 0, errors.New("the server could not start yt-dlp")
+		return "", 0, failure(M("the server could not start yt-dlp"))
 	}
 	afterStart(cmd.Process.Pid)
 
@@ -582,21 +577,21 @@ func (m *Manager) run(ctx context.Context, j *Job, info []byte) (string, int64, 
 			return "", 0, errRAMFull
 		case lastError != "":
 			return "", 0, errors.New(lastError)
-		case skipReason != "":
-			return "", 0, errors.New(skipReason)
+		case !skipReason.isZero():
+			return "", 0, failure(skipReason)
 		}
-		return "", 0, fmt.Errorf("yt-dlp failed (%v)", waitErr)
+		return "", 0, failure(M("yt-dlp failed ({problem})", "problem", waitErr.Error()))
 	}
-	name, size := findOutputFile(home)
+	name, fileSize := findOutputFile(home)
 	switch {
-	case name == "" && skipReason != "":
-		return "", 0, errors.New(skipReason)
+	case name == "" && !skipReason.isZero():
+		return "", 0, failure(skipReason)
 	case name == "":
-		return "", 0, errors.New("yt-dlp finished but produced no file")
-	case size == 0:
-		return "", 0, errors.New("yt-dlp produced an empty file")
+		return "", 0, failure(M("yt-dlp finished but produced no file"))
+	case fileSize == 0:
+		return "", 0, failure(M("yt-dlp produced an empty file"))
 	}
-	return name, size, nil
+	return name, fileSize, nil
 }
 
 // stopError explains why a run was stopped before yt-dlp finished.
@@ -608,13 +603,13 @@ func (m *Manager) stopError(ctx context.Context, j *Job) error {
 	case userCanceled:
 		return errCanceled
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return fmt.Errorf("stopped after %s (the server's time limit)", humanDuration(m.cfg.downloadTimeout))
+		return failure(M("stopped after {time} (the server's time limit)", "time", span(m.cfg.downloadTimeout)))
 	case ramOverflow:
 		return errRAMFull
-	case killReason != "":
-		return errors.New(killReason)
+	case !killReason.isZero():
+		return failure(killReason)
 	}
-	return errors.New("stopped")
+	return failure(M("stopped"))
 }
 
 func (m *Manager) finish(j *Job, name string, size int64, err error) {
@@ -643,7 +638,7 @@ func (m *Manager) finish(j *Job, name string, size int64, err error) {
 		j.Status = statusCanceled
 	case err != nil:
 		j.Status = statusFailed
-		j.Error = err.Error()
+		j.Error = msgOf(err)
 	default:
 		j.Status = statusFinished
 		j.Percent = 100
@@ -738,24 +733,24 @@ func (m *Manager) watch(ctx context.Context, j *Job, kill context.CancelFunc) {
 				return
 			}
 		}
-		reason := ""
+		var reason Msg
 		if m.cfg.minFreeSpace > 0 {
 			for _, d := range diskFolders {
 				if free, err := diskFree(d); err == nil && free < m.cfg.minFreeSpace {
-					reason = "stopped: the server is running out of disk space"
+					reason = M("stopped: the server is running out of disk space")
 					break
 				}
 			}
 		}
-		if reason == "" && m.cfg.maxFileSize > 0 {
+		if reason.isZero() && m.cfg.maxFileSize > 0 {
 			for _, d := range diskFolders {
 				total += dirSize(d)
 			}
 			if total > 3*m.cfg.maxFileSize {
-				reason = fmt.Sprintf("stopped: the download grew beyond the server's limit (%s)", humanBytes(m.cfg.maxFileSize))
+				reason = M("stopped: the download grew beyond the server's limit ({size})", "size", size(m.cfg.maxFileSize))
 			}
 		}
-		if reason != "" {
+		if !reason.isZero() {
 			m.mu.Lock()
 			j.killReason = reason
 			m.mu.Unlock()
@@ -793,7 +788,7 @@ func (m *Manager) ensureStorage() error {
 			break
 		}
 	}
-	return errors.New("the server is out of storage space right now; try again later")
+	return failure(M("the server is out of storage space right now; try again later"))
 }
 
 func (m *Manager) evictOldestFinishedOnDisk() bool {
@@ -817,25 +812,25 @@ func (m *Manager) evictOldestFinishedOnDisk() bool {
 }
 
 var ppLabels = map[string]string{
-	"Merger":              "Merging video and audio",
-	"ExtractAudio":        "Converting audio",
-	"VideoRemuxer":        "Remuxing",
-	"VideoConvertor":      "Converting video",
-	"Metadata":            "Writing metadata",
-	"EmbedSubtitle":       "Embedding subtitles",
-	"SubtitlesConvertor":  "Converting subtitles",
-	"EmbedThumbnail":      "Embedding thumbnail",
-	"ThumbnailsConvertor": "Converting thumbnail",
-	"SponsorBlock":        "Fetching SponsorBlock segments",
-	"ModifyChapters":      "Cutting out segments",
-	"MoveFiles":           "Finishing",
+	"Merger":              N("Merging video and audio"),
+	"ExtractAudio":        N("Converting audio"),
+	"VideoRemuxer":        N("Remuxing"),
+	"VideoConvertor":      N("Converting video"),
+	"Metadata":            N("Writing metadata"),
+	"EmbedSubtitle":       N("Embedding subtitles"),
+	"SubtitlesConvertor":  N("Converting subtitles"),
+	"EmbedThumbnail":      N("Embedding thumbnail"),
+	"ThumbnailsConvertor": N("Converting thumbnail"),
+	"SponsorBlock":        N("Fetching SponsorBlock segments"),
+	"ModifyChapters":      N("Cutting out segments"),
+	"MoveFiles":           N("Finishing"),
 }
 
-func (m *Manager) skipMessage() string {
+func (m *Manager) skipMessage() Msg {
 	if m.cfg.maxDuration > 0 {
-		return fmt.Sprintf("skipped: live streams and videos longer than %s can't be downloaded here", humanDuration(m.cfg.maxDuration))
+		return M("skipped: live streams and videos longer than {time} can't be downloaded here", "time", span(m.cfg.maxDuration))
 	}
-	return "skipped: live streams can't be downloaded here"
+	return M("skipped: live streams can't be downloaded here")
 }
 
 func (m *Manager) onLine(j *Job, line string) {
@@ -857,9 +852,9 @@ func (m *Manager) onLine(j *Job, line string) {
 			switch {
 			case ok:
 			case strings.HasPrefix(name, "Fixup"):
-				label = "Fixing up the file"
+				label = N("Fixing up the file")
 			default:
-				label = "Processing"
+				label = N("Processing")
 			}
 			j.Stage = label
 			j.Percent, j.Speed, j.ETA = -1, 0, -1
@@ -883,7 +878,7 @@ func (m *Manager) onLine(j *Job, line string) {
 			break // subtitles and thumbnails are not media parts
 		}
 		j.Part++
-		j.Stage = "Downloading"
+		j.Stage = stageDownloading
 		j.Percent, j.Downloaded, j.Total, j.Speed, j.ETA = -1, 0, 0, 0, -1
 		if j.Title == "" {
 			base := strings.TrimSuffix(filepath.Base(name), ext)
@@ -897,7 +892,7 @@ func (m *Manager) onLine(j *Job, line string) {
 	case strings.Contains(line, "does not pass filter"):
 		j.skipReason = m.skipMessage()
 	case strings.Contains(line, "larger than max-filesize"):
-		j.skipReason = fmt.Sprintf("the file is larger than this server allows (%s); pick a lower quality", humanBytes(m.cfg.maxFileSize))
+		j.skipReason = M("the file is larger than this server allows ({size}); pick a lower quality", "size", size(m.cfg.maxFileSize))
 	}
 	j.addLogLocked(line)
 }
@@ -923,7 +918,7 @@ func (j *Job) applyProgress(s string) {
 	if j.Part == 0 {
 		j.Part = 1
 	}
-	j.Stage = "Downloading"
+	j.Stage = stageDownloading
 	pct := -1.0
 	switch {
 	case f[0] == "finished":
@@ -972,7 +967,7 @@ func (m *Manager) stopLocked(j *Job) {
 		j.Ended = time.Now()
 	case statusRunning:
 		j.userCanceled = true
-		j.Stage = "Canceling"
+		j.Stage = N("Canceling")
 		if j.cancel != nil {
 			j.cancel()
 		}
@@ -1012,7 +1007,8 @@ func (m *Manager) markFetched(owner, id string) {
 	}
 }
 
-func (m *Manager) list(owner string) JobList {
+// list describes the owner's jobs, with texts in lang.
+func (m *Manager) list(owner, lang string) JobList {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	pos := make(map[*Job]int, len(m.queue))
@@ -1032,10 +1028,11 @@ func (m *Manager) list(owner string) JobList {
 			continue
 		}
 		v := JobView{
-			ID: j.ID, URL: j.Spec.URL, Title: j.Title, Summary: j.Summary, Status: j.Status,
-			Stage: j.Stage, Part: j.Part, Parts: j.Parts, Percent: j.Percent, Downloaded: j.Downloaded,
-			Total: j.Total, Speed: j.Speed, ETA: j.ETA, QueuePos: pos[j], FileName: j.FileName,
-			FileSize: j.FileSize, Error: j.Error, Created: j.Created.UnixMilli(),
+			ID: j.ID, URL: j.Spec.URL, Title: j.Title, Summary: j.Spec.summary(lang), Status: j.Status,
+			Stage: tr(lang, j.Stage), Downloading: j.Stage == stageDownloading, Part: j.Part, Parts: j.Parts,
+			Percent: j.Percent, Downloaded: j.Downloaded, Total: j.Total, Speed: j.Speed, ETA: j.ETA,
+			QueuePos: pos[j], FileName: j.FileName, FileSize: j.FileSize, Error: j.Error.In(lang),
+			Created: j.Created.UnixMilli(),
 		}
 		if j.Status == statusFinished {
 			v.ExpiresIn = max(0, int64((m.cfg.retention-now.Sub(j.Ended))/time.Second))
@@ -1069,7 +1066,7 @@ func (m *Manager) filePath(owner, id string) (string, string, error) {
 		return "", "", errJobMissing
 	}
 	if j.Status != statusFinished {
-		return "", "", &apiError{409, "the file is not ready yet"}
+		return "", "", &userError{409, M("the file is not ready yet")}
 	}
 	return filepath.Join(j.home, j.FileName), j.FileName, nil
 }
@@ -1122,7 +1119,7 @@ func (m *Manager) shutdown(timeout time.Duration) {
 	m.closed = true
 	for _, j := range m.jobs {
 		if j.Status == statusRunning && j.cancel != nil {
-			j.killReason = "the server was restarted"
+			j.killReason = M("the server was restarted")
 			j.cancel()
 		}
 	}

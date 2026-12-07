@@ -52,7 +52,24 @@ body {
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; }
 .brand img { border-radius: 7px; }
-.who { color: var(--muted); font-size: 14px; }
+.top-end { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.who { color: var(--muted); font-size: 14px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-langs { display: flex; flex: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ui-lang {
+  min-width: 40px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ui-lang + .ui-lang { border-left: 1px solid var(--border); }
+.ui-lang[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); cursor: default; }
+.ui-lang:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 main { max-width: 780px; margin: 0 auto; padding: 8px 12px 24px; }
 .card {

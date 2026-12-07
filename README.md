@@ -29,6 +29,10 @@ Every other URL answers **403 Forbidden**: `/`, `/favicon.ico`, a wrong password
 
 The last-used settings are remembered in the browser. The page works on phones and has a home-screen icon.
 
+The page speaks **English and Russian**. It follows the browser's language, and the EN/RU switch
+in the corner overrides that (the choice is kept in a cookie). Server messages are translated too,
+including the most common YouTube errors ("private video", "confirm you're not a bot"…).
+
 ## Security
 
 - **Path = credentials.** The server checks `<login>/<password>` against the config.
@@ -155,6 +159,12 @@ GOOS=linux GOARCH=arm GOARM=7 go build -o yt-dlp-web .  # 32-bit Raspberry Pi OS
 In PowerShell: `$env:GOOS='linux'; $env:GOARCH='amd64'; go build -o yt-dlp-web .`
 
 Tests use a fake yt-dlp built into the test binary (no network): `go test ./...`
+
+**Translations.** Texts are written in English in the code: `M("…")`/`N("…")` in Go, `t('…')` in
+`web/app.js`, `{{.T "…"}}` in `web/index.html`. `web/lang/ru.json` maps each English text to Russian;
+`{n|one|few|many}` picks plural forms. `go test` fails if a text has no translation or a translation
+is no longer used. To add a language, add `web/lang/<code>.json` and an entry in `languages` in
+`i18n.go`, plus its plural rule in `i18n.go` and `web/app.js` if it differs from English and Russian.
 
 ## Install on Linux (systemd)
 

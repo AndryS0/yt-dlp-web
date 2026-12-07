@@ -70,44 +70,11 @@ func parseDuration(s string) (time.Duration, error) {
 	return d, nil
 }
 
-func humanBytes(n int64) string {
-	if n <= 0 {
-		return "0 B"
-	}
-	units := []string{"B", "KB", "MB", "GB", "TB"}
-	f := float64(n)
-	i := 0
-	for f >= 1024 && i < len(units)-1 {
-		f /= 1024
-		i++
-	}
-	if i == 0 || f >= 10 || f == math.Trunc(f) {
-		return fmt.Sprintf("%.0f %s", f, units[i])
-	}
-	return fmt.Sprintf("%.1f %s", f, units[i])
-}
+// humanBytes and humanDuration write English, for logs; see i18n.go for
+// other languages.
+func humanBytes(n int64) string { return humanBytesIn(defaultLang, n) }
 
-func humanDuration(d time.Duration) string {
-	switch {
-	case d <= 0:
-		return "0"
-	case d%(24*time.Hour) == 0:
-		n := int(d / (24 * time.Hour))
-		if n == 1 {
-			return "1 day"
-		}
-		return fmt.Sprintf("%d days", n)
-	case d%time.Hour == 0:
-		n := int(d / time.Hour)
-		if n == 1 {
-			return "1 hour"
-		}
-		return fmt.Sprintf("%d hours", n)
-	case d%time.Minute == 0:
-		return fmt.Sprintf("%d minutes", int(d/time.Minute))
-	}
-	return d.String()
-}
+func humanDuration(d time.Duration) string { return humanDurationIn(defaultLang, d) }
 
 // fmtClock renders seconds as M:SS or H:MM:SS (fractions are kept).
 func fmtClock(sec float64) string {
