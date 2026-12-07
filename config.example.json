@@ -1,0 +1,36 @@
+{
+  "listen": ":8800",
+  "tls_cert": "",
+  "tls_key": "",
+  "trust_proxy_headers": false,
+
+  "users": [
+    { "login": "alice", "password": "<run: yt-dlp-web -genpass>" },
+    { "login": "bob", "password": "<run: yt-dlp-web -genpass>" }
+  ],
+
+  "download_dir": "downloads",
+  "temp_dir": "",
+  "ram_dir": "",
+  "ram_max": "1G",
+  "ram_max_file": "256M",
+
+  "yt_dlp_path": "yt-dlp",
+  "ffmpeg_location": "",
+  "extra_args": [],
+  "allowed_hosts": ["youtube.com", "youtu.be", "youtube-nocookie.com"],
+
+  "max_concurrent_downloads": 2,
+  "max_concurrent_probes": 2,
+  "max_queued_jobs": 20,
+  "max_active_jobs_per_user": 5,
+  "max_connections": 256,
+
+  "max_file_size": "4G",
+  "max_storage": "20G",
+  "min_free_space": "2G",
+  "max_duration": "6h",
+  "file_retention": "24h",
+  "download_timeout": "4h",
+  "probe_timeout": "90s"
+}

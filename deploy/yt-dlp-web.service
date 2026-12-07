@@ -1,0 +1,87 @@
+# /etc/systemd/system/yt-dlp-web.service
+#
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now yt-dlp-web
+#   journalctl -u yt-dlp-web -f
+[Unit]
+Description=yt-dlp web dashboard
+Wants=network-online.target
+After=network-online.target
+# temp_dir or download_dir on another disk: start only once it is mounted
+# (see "Another disk" below).
+#RequiresMountsFor=/mnt/hdd/yt-dlp-web
+
+[Service]
+# The config holds the passwords: keep it root-only (chmod 600) on disk.
+# systemd hands the service a private copy that no other user can read.
+LoadCredential=config.json:/etc/yt-dlp-web/config.json
+ExecStart=/usr/local/bin/yt-dlp-web -config ${CREDENTIALS_DIRECTORY}/config.json
+
+# Built-in HTTPS: uncomment, then set in config.json
+#   "tls_cert": "$CREDENTIALS_DIRECTORY/fullchain.pem",
+#   "tls_key":  "$CREDENTIALS_DIRECTORY/privkey.pem"
+# and restart after renewals:
+#   certbot renew --deploy-hook "systemctl restart yt-dlp-web"
+#LoadCredential=fullchain.pem:/etc/letsencrypt/live/example.org/fullchain.pem
+#LoadCredential=privkey.pem:/etc/letsencrypt/live/example.org/privkey.pem
+
+# Runs as a throwaway user; downloads and caches live in /var/lib/yt-dlp-web.
+DynamicUser=yes
+StateDirectory=yt-dlp-web
+WorkingDirectory=/var/lib/yt-dlp-web
+Environment=HOME=/var/lib/yt-dlp-web
+Environment=XDG_CACHE_HOME=/var/lib/yt-dlp-web/.cache
+Environment=GOMEMLIMIT=64MiB
+Restart=on-failure
+RestartSec=5
+
+# Another disk for temp_dir or download_dir (an HDD, to spare the SSD).
+# A throwaway user has no fixed ID that could own a folder there, so create
+# a system user and the folder (outside /home, which ProtectHome= hides):
+#   sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin yt-dlp-web
+#   sudo install -d -o yt-dlp-web -g yt-dlp-web -m 750 /mnt/hdd/yt-dlp-web
+# then replace DynamicUser=yes above with these three lines and uncomment
+# RequiresMountsFor= in [Unit]:
+#User=yt-dlp-web
+#Group=yt-dlp-web
+#ReadWritePaths=/mnt/hdd/yt-dlp-web
+
+# The RAM cache ("ram_dir": "/dev/shm/yt-dlp-web") works with either user.
+# This frees its memory when the service stops (DynamicUser=yes implies it).
+RemoveIPC=yes
+
+# Memory cap for everything together: dashboard + yt-dlp + ffmpeg + deno,
+# plus the RAM cache, because files in ram_dir count as the service's memory.
+# One download peaks at roughly 150-250 MB; size this for
+# max_concurrent_downloads + max_concurrent_probes, then add ram_max:
+# for "ram_max": "1G" use MemoryHigh=1792M and MemoryMax=2G.
+# If ram_max does not fit, the dashboard lowers it at startup (see the log).
+MemoryHigh=768M
+MemoryMax=1G
+# yt-dlp and its children are the kernel's preferred OOM victims
+# (oom_score_adj=1000). If one is killed, keep the dashboard running.
+OOMPolicy=continue
+TasksMax=256
+
+# Hardening.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+# Do not add MemoryDenyWriteExecute=yes: deno (V8's JIT) needs it off.
+
+[Install]
+WantedBy=multi-user.target

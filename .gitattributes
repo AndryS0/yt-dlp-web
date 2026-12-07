@@ -1,0 +1,2 @@
+# LF everywhere, also in Windows checkouts: the unit file and snippets go to Linux, and gofmt wants LF.
+* text=auto eol=lf

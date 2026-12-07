@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#d92b25">
+<meta name="apple-mobile-web-app-title" content="yt-dlp">
+<title>yt-dlp</title>
+<link rel="icon" type="image/png" href="{{.Base}}/static/icon.png?v={{.Version}}">
+<link rel="apple-touch-icon" href="{{.Base}}/static/icon.png?v={{.Version}}">
+<link rel="stylesheet" href="{{.Base}}/static/app.css?v={{.Version}}">
+<script defer src="{{.Base}}/static/app.js?v={{.Version}}"></script>
+</head>
+<body data-base="{{.Base}}" data-max-file="{{.MaxFileSize}}" data-max-duration="{{.MaxDuration}}">
+<header class="top">
+  <div class="brand"><img src="{{.Base}}/static/icon.png?v={{.Version}}" alt="" width="28" height="28"><span>yt-dlp</span></div>
+  <div class="who" title="Signed in">{{.Login}}</div>
+</header>
+
+<main>
+  <noscript><p class="card">This page needs JavaScript.</p></noscript>
+
+  <section class="card" aria-labelledby="new-title">
+    <h1 id="new-title">Download a video</h1>
+    <form id="form" novalidate autocomplete="off">
+      <label class="sr-only" for="url">Video link</label>
+      <div class="url-row">
+        <input id="url" type="url" inputmode="url" placeholder="Paste a YouTube link here" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go">
+        <button type="button" id="paste" class="btn">Paste</button>
+      </div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+
+      <div id="preview" class="preview" hidden>
+        <img id="thumb" alt="" referrerpolicy="no-referrer" hidden>
+        <div class="p-text">
+          <div id="p-title" class="p-title"></div>
+          <div id="p-meta" class="p-meta"></div>
+        </div>
+      </div>
+
+      <div class="seg" role="radiogroup" aria-label="What to download">
+        <label><input type="radio" name="mode" value="video" checked><span>🎬 Video</span></label>
+        <label><input type="radio" name="mode" value="audio"><span>🎵 Audio only</span></label>
+      </div>
+
+      <div class="grid" id="video-opts">
+        <label class="field">Quality
+          <select id="quality"></select>
+        </label>
+        <label class="field">File type
+          <select id="container">
+            <option value="mp4">MP4 — plays everywhere</option>
+            <option value="mkv">MKV — best quality, any codec</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="grid" id="audio-opts" hidden>
+        <label class="field">Audio format
+          <select id="afmt">
+            <option value="mp3">MP3 — plays everywhere</option>
+            <option value="m4a">M4A (AAC) — usually no re-encoding</option>
+            <option value="opus">Opus — best quality, small</option>
+            <option value="best">Original — no conversion</option>
+            <option value="flac">FLAC — lossless container</option>
+            <option value="wav">WAV — uncompressed</option>
+          </select>
+        </label>
+        <label class="field" id="aq-field">Bitrate
+          <select id="aq">
+            <option value="best">Best (variable)</option>
+            <option value="320">320 kbps</option>
+            <option value="256">256 kbps</option>
+            <option value="192">192 kbps</option>
+            <option value="128">128 kbps</option>
+          </select>
+        </label>
+      </div>
+      <div id="estimate" class="hint"></div>
+
+      <details id="advanced">
+        <summary>Advanced settings</summary>
+        <div class="adv">
+          <label class="field">Audio track (language)
+            <select id="lang"><option value="">Default (original)</option></select>
+          </label>
+          <div id="lang-hint" class="hint"></div>
+
+          <div id="subs-section">
+            <div class="group-title">Subtitles <span class="muted">(embedded into the video file)</span></div>
+            <div id="subs-list" class="subs-list"></div>
+            <label class="field">Auto-generated subtitles
+              <select id="auto-sub"><option value="">None</option></select>
+            </label>
+          </div>
+
+          <div class="group-title">Only part of the video</div>
+          <div class="grid">
+            <label class="field">Start
+              <input id="t-start" type="text" inputmode="decimal" placeholder="e.g. 1:30" spellcheck="false">
+            </label>
+            <label class="field">End
+              <input id="t-end" type="text" inputmode="decimal" placeholder="e.g. 4:05" spellcheck="false">
+            </label>
+          </div>
+          <div class="hint">Leave empty to get everything. Cuts land on the nearest keyframe, so they can be off by a second or two.</div>
+
+          <div class="group-title">Extras</div>
+          <label class="check"><input type="checkbox" id="o-meta" checked><span>Embed title, artist and chapters</span></label>
+          <label class="check"><input type="checkbox" id="o-thumb"><span>Embed thumbnail / cover art</span></label>
+          <label class="check"><input type="checkbox" id="o-sb"><span>Cut out sponsor segments (SponsorBlock)</span></label>
+
+          <div class="group-title">Exact streams <span class="muted">(for experts; overrides quality and audio track)</span></div>
+          <div class="grid">
+            <label class="field" id="xvideo-field">Video stream
+              <select id="xvideo"><option value="">Automatic</option></select>
+            </label>
+            <label class="field">Audio stream
+              <select id="xaudio"><option value="">Automatic</option></select>
+            </label>
+          </div>
+          <div class="adv-foot"><button type="button" id="reset" class="btn subtle">Reset advanced settings</button></div>
+        </div>
+      </details>
+
+      <button type="submit" id="go" class="btn primary">Download</button>
+      <div id="form-msg" class="status" role="status" aria-live="polite"></div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="jobs-title">
+    <div class="jobs-head">
+      <h2 id="jobs-title">Your downloads</h2>
+      <span id="offline" class="offline" hidden>Reconnecting…</span>
+    </div>
+    <div id="jobs"></div>
+    <div id="jobs-empty" class="empty">Nothing here yet. Paste a link above.</div>
+    <p class="hint">Finished files stay on the server for {{.Retention}}. Size limit per file: {{.MaxFileText}}.</p>
+  </section>
+</main>
+
+<footer id="server" class="foot"></footer>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# Local configs hold the passwords; only the example is tracked
+/config*.json
+!/config.example.json
+
+# Downloads from local runs
+/downloads/
+
+# Builds
+/yt-dlp-web
+/yt-dlp-web-*
+*.exe
+*.test
+
+# Secrets that can end up next to the code while testing
+cookies*.txt
+*.pem
+*.key
+.env
