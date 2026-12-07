@@ -99,6 +99,10 @@ func fakeYtDlp() {
 		}
 		link = info.WebpageURL
 	}
+	if strings.Contains(link, "flaky") {
+		fmt.Fprintln(os.Stderr, "ERROR: [youtube] abc123: Unable to download webpage: <urlopen error [Errno 110] Connection timed out>")
+		os.Exit(1)
+	}
 	if strings.Contains(link, "fail") {
 		fmt.Fprintln(os.Stderr, "WARNING: [youtube] something odd")
 		fmt.Fprintln(os.Stderr, "\x1b[0;31mERROR:\x1b[0m [youtube] abc123: Video unavailable. This video is private")
@@ -115,6 +119,16 @@ func fakeYtDlp() {
 	}
 	if dump {
 		if !selecting { // the dashboard's link lookup
+			switch {
+			case strings.Contains(link, "photos"): // a post of photos: each item fails
+				fmt.Println(`{"_type":"playlist","id":"P0","title":"Post by someone","extractor_key":"Instagram","entries":[null,null],"requested_entries":[1,2]}`)
+				fmt.Fprintln(os.Stderr, "ERROR: [Instagram] P0: No video formats found!")
+				os.Exit(1)
+			case strings.Contains(link, "post"): // a carousel: video, photo, video
+				fmt.Println(fakePostJSON)
+				fmt.Fprintln(os.Stderr, "ERROR: [Instagram] P2: No video formats found!")
+				os.Exit(1)
+			}
 			fmt.Println(fakeProbeJSON)
 			os.Exit(0)
 		}
@@ -618,7 +632,7 @@ func TestParseProbe(t *testing.T) {
 	if len(res.Subtitles) != 1 || res.Subtitles[0].Code != "en" || len(res.AutoCaptions) != 1 || res.AutoCaptions[0].Name != "German" {
 		t.Errorf("subtitles = %+v / %+v", res.Subtitles, res.AutoCaptions)
 	}
-	pl, err := parseProbe([]byte(`{"_type":"playlist","id":"PL1","title":"Mix","playlist_count":42,"entries":[{}]}`))
+	pl, err := parseProbe([]byte(`{"_type":"playlist","id":"PL1","title":"Mix","playlist_count":42,"entries":[{"_type":"url","ie_key":"Youtube","id":"x","url":"https://www.youtube.com/watch?v=x"}]}`))
 	if err != nil || !pl.IsPlaylist || pl.PlaylistCount != 42 {
 		t.Errorf("playlist: %+v, %v", pl, err)
 	}
@@ -682,9 +696,15 @@ func TestJobLifecycle(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("probe of a foreign host: %d", rec.Code)
 	}
+	// A video that can't be downloaded at all is 422, so the page doesn't
+	// suggest trying anyway; a hiccup that may pass is 502.
 	rec = request(app, "POST", aliceBase+"/api/probe", `{"url":"https://youtu.be/fail"}`)
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "Video unavailable. This video is private") {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "This video is private.") {
 		t.Errorf("failed probe: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(app, "POST", aliceBase+"/api/probe", `{"url":"https://youtu.be/flaky"}`)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "The server could not reach the site. Try again later.") {
+		t.Errorf("probe with a network error: %d %s", rec.Code, rec.Body.String())
 	}
 
 	id := submit(t, app, aliceBase, `{"url":"https://www.youtube.com/watch?v=abc123","mode":"video","quality":"1080","container":"mp4","embed_metadata":true}`)
@@ -732,7 +752,7 @@ func TestJobLifecycle(t *testing.T) {
 	// yt-dlp errors are shown without the "ERROR: [youtube] id:" noise.
 	id = submit(t, app, aliceBase, `{"url":"https://youtu.be/fail"}`)
 	v = waitJob(t, m, "alice", id, func(v JobView) bool { return v.Status == statusFailed })
-	if v.Error != "Video unavailable. This video is private" {
+	if v.Error != "This video is private." {
 		t.Errorf("error = %q", v.Error)
 	}
 	id = submit(t, app, aliceBase, `{"url":"https://youtu.be/nofile"}`)

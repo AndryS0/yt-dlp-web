@@ -36,7 +36,7 @@
     <form id="form" novalidate autocomplete="off">
       <label class="sr-only" for="url">{{.T "Video link"}}</label>
       <div class="url-row">
-        <input id="url" type="url" inputmode="url" placeholder="{{.T "Paste a YouTube link here"}}" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go">
+        <input id="url" type="url" inputmode="url" placeholder="{{if .Sites}}{{.T "Paste a link from {sites}" "sites" .Sites}}{{else}}{{.T "Paste a video link here"}}{{end}}" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go">
         <button type="button" id="paste" class="btn">{{.T "Paste"}}</button>
       </div>
       <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -48,6 +48,10 @@
           <div id="p-meta" class="p-meta"></div>
         </div>
       </div>
+
+      <label class="field post-item" id="item-field" hidden>{{.T "Video from the post"}}
+        <select id="item"></select>
+      </label>
 
       <div class="seg" role="radiogroup" aria-label="{{.T "What to download"}}">
         <label><input type="radio" name="mode" value="video" checked><span>🎬 {{.T "Video"}}</span></label>

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,6 +83,7 @@ type JobRequest struct {
 	EmbedMetadata  bool     `json:"embed_metadata"`
 	EmbedThumbnail bool     `json:"embed_thumbnail"`
 	SponsorBlock   bool     `json:"sponsorblock"`
+	Item           int      `json:"item"` // in a post with several videos; 0 = the first
 }
 
 // JobSpec is a validated JobRequest.
@@ -102,7 +105,12 @@ type JobSpec struct {
 	EmbedMetadata  bool
 	EmbedThumbnail bool
 	SponsorBlock   bool
+	Item           int // position in a post (Instagram carousel); 0 = the first
 }
+
+// playlistItem is the --playlist-items value: the chosen item of a post. A
+// plain video ignores it.
+func (s *JobSpec) playlistItem() string { return strconv.Itoa(max(1, s.Item)) }
 
 func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 	u, err := normalizeURL(req.URL, cfg)
@@ -225,6 +233,10 @@ func (req *JobRequest) validate(cfg *Config) (*JobSpec, error) {
 	if s.TrimEnd == 0 {
 		return nil, badRequest(M("the end time must be after 0:00"))
 	}
+	if req.Item < 0 || req.Item > maxPostItems {
+		return nil, badRequest(M("invalid item number"))
+	}
+	s.Item = req.Item
 	return s, nil
 }
 
@@ -348,6 +360,9 @@ func (s *JobSpec) summary(lang string) string {
 		}
 		parts = append(parts, strings.ToUpper(s.Container))
 	}
+	if s.Item > 0 {
+		parts = append(parts, M("item {n}", "n", s.Item).In(lang))
+	}
 	if s.AudioLang != "" && s.AudioFormatID == "" {
 		parts = append(parts, M("audio: {lang}", "lang", s.AudioLang).In(lang))
 	}
@@ -377,7 +392,7 @@ func (s *JobSpec) summary(lang string) string {
 func (s *JobSpec) args(cfg *Config, home, work, infoFile string) []string {
 	a := []string{
 		"--ignore-config",
-		"--no-playlist", "--playlist-items", "1",
+		"--no-playlist", "--playlist-items", s.playlistItem(),
 		"--newline", "--progress",
 		"--progress-template", progressTemplate,
 		"--progress-template", postprocessTemplate,
@@ -408,7 +423,7 @@ func (s *JobSpec) args(cfg *Config, home, work, infoFile string) []string {
 // infoArgs asks yt-dlp which formats it would download and how big they
 // are, without downloading anything ("-J" with the same format selection).
 func (s *JobSpec) infoArgs(cfg *Config) []string {
-	a := []string{"--ignore-config", "--no-playlist", "--playlist-items", "1",
+	a := []string{"--ignore-config", "--no-playlist", "--playlist-items", s.playlistItem(),
 		"--dump-single-json", "--socket-timeout", "30"}
 	a = append(a, cfg.ExtraArgs...)
 	a = append(a, s.selectArgs()...)
@@ -535,6 +550,21 @@ type formatSize struct {
 	Filesize       float64 `json:"filesize"`
 	FilesizeApprox float64 `json:"filesize_approx"`
 	TBR            float64 `json:"tbr"`
+}
+
+// onlyEntry unwraps the playlist yt-dlp prints for one item of a post
+// (-J --playlist-items N). The download then loads the item as a plain video:
+// yt-dlp cannot load such a playlist back and would fetch the page again.
+func onlyEntry(data []byte) []byte {
+	var p struct {
+		Type    string            `json:"_type"`
+		Entries []json.RawMessage `json:"entries"`
+	}
+	if json.Unmarshal(data, &p) != nil || (p.Type != "playlist" && p.Type != "multi_video") ||
+		len(p.Entries) != 1 || len(p.Entries[0]) == 0 || p.Entries[0][0] != '{' {
+		return data
+	}
+	return p.Entries[0]
 }
 
 func parseSelection(data []byte) (*selectionInfo, error) {
@@ -692,11 +722,12 @@ type ProbeResult struct {
 	ID            string       `json:"id"`
 	Title         string       `json:"title"`
 	Uploader      string       `json:"uploader,omitempty"`
+	Site          string       `json:"site,omitempty"` // yt-dlp's extractor: youtube, tiktok, instagram…
 	Duration      float64      `json:"duration,omitempty"`
 	Thumbnail     string       `json:"thumbnail,omitempty"`
 	IsLive        bool         `json:"is_live,omitempty"`
 	IsUpcoming    bool         `json:"is_upcoming,omitempty"`
-	IsPlaylist    bool         `json:"is_playlist,omitempty"`
+	IsPlaylist    bool         `json:"is_playlist,omitempty"` // a playlist or channel: not downloadable here
 	PlaylistCount int          `json:"playlist_count,omitempty"`
 	Heights       []int        `json:"heights"`
 	AudioTracks   []AudioTrack `json:"audio_tracks"`
@@ -704,7 +735,18 @@ type ProbeResult struct {
 	AudioFormats  []FormatInfo `json:"audio_formats"`
 	Subtitles     []SubInfo    `json:"subtitles"`
 	AutoCaptions  []SubInfo    `json:"auto_captions"`
+
+	// A post with several videos or photos (an Instagram carousel): the user
+	// picks one item, which yt-dlp gets as --playlist-items <index>.
+	Items []*ProbeResult `json:"items,omitempty"`
+	Index int            `json:"index,omitempty"` // an item's position in its post
 }
+
+// maxPostItems is how many entries the link lookup asks yt-dlp for. Posts
+// have at most 20 items; for playlists only the first few matter.
+const maxPostItems = 20
+
+var errPostWithoutVideo = &userError{http.StatusUnprocessableEntity, M("This post has no video.")}
 
 type rawSub struct {
 	Name string `json:"name"`
@@ -732,19 +774,23 @@ type rawFormat struct {
 }
 
 type rawInfo struct {
-	Type          string              `json:"_type"`
-	ID            string              `json:"id"`
-	Title         string              `json:"title"`
-	Uploader      string              `json:"uploader"`
-	Channel       string              `json:"channel"`
-	Duration      float64             `json:"duration"`
-	Thumbnail     string              `json:"thumbnail"`
-	IsLive        bool                `json:"is_live"`
-	LiveStatus    string              `json:"live_status"`
-	PlaylistCount float64             `json:"playlist_count"`
-	Formats       []rawFormat         `json:"formats"`
-	Subtitles     map[string][]rawSub `json:"subtitles"`
-	AutoCaptions  map[string][]rawSub `json:"automatic_captions"`
+	Type             string              `json:"_type"`
+	ID               string              `json:"id"`
+	Title            string              `json:"title"`
+	Uploader         string              `json:"uploader"`
+	Channel          string              `json:"channel"`
+	ExtractorKey     string              `json:"extractor_key"`
+	Duration         float64             `json:"duration"`
+	Thumbnail        string              `json:"thumbnail"`
+	IsLive           bool                `json:"is_live"`
+	LiveStatus       string              `json:"live_status"`
+	PlaylistCount    float64             `json:"playlist_count"`
+	PlaylistIndex    float64             `json:"playlist_index"`
+	RequestedEntries []float64           `json:"requested_entries"`
+	Entries          []*rawInfo          `json:"entries"` // null for an item yt-dlp could not read
+	Formats          []rawFormat         `json:"formats"`
+	Subtitles        map[string][]rawSub `json:"subtitles"`
+	AutoCaptions     map[string][]rawSub `json:"automatic_captions"`
 }
 
 func deref(s *string) string {
@@ -786,10 +832,37 @@ func parseProbe(data []byte) (*ProbeResult, error) {
 			return nil, failure(M("could not understand yt-dlp's output"))
 		}
 	}
+	if info.Type != "playlist" && info.Type != "multi_video" {
+		return mediaResult(&info), nil
+	}
+	res := baseResult(&info)
+	items := postItems(&info)
+	if items == nil {
+		res.IsPlaylist = true
+		res.PlaylistCount = int(info.PlaylistCount)
+		return res, nil
+	}
+	if !slices.ContainsFunc(items, hasMedia) {
+		return nil, errPostWithoutVideo
+	}
+	for _, it := range items {
+		if res.Thumbnail == "" && hasMedia(it) {
+			res.Thumbnail = it.Thumbnail
+		}
+	}
+	res.Items = items
+	return res, nil
+}
+
+func hasMedia(r *ProbeResult) bool { return len(r.VideoFormats)+len(r.AudioFormats) > 0 }
+
+// baseResult has what every link has: title, uploader, thumbnail…
+func baseResult(info *rawInfo) *ProbeResult {
 	res := &ProbeResult{
 		ID:           info.ID,
 		Title:        truncateRunes(info.Title, 300),
 		Uploader:     truncateRunes(info.Uploader, 120),
+		Site:         strings.ToLower(info.ExtractorKey),
 		Duration:     info.Duration,
 		IsLive:       info.IsLive || info.LiveStatus == "is_live",
 		IsUpcoming:   info.LiveStatus == "is_upcoming",
@@ -806,11 +879,43 @@ func parseProbe(data []byte) (*ProbeResult, error) {
 	if strings.HasPrefix(info.Thumbnail, "https://") && len(info.Thumbnail) < 2048 {
 		res.Thumbnail = info.Thumbnail
 	}
-	if info.Type == "playlist" || info.Type == "multi_video" {
-		res.IsPlaylist = true
-		res.PlaylistCount = int(info.PlaylistCount)
-		return res, nil
+	return res
+}
+
+// postItems lists the items of a post with several videos or photos. Their
+// entries are complete, while the entries of a playlist or a channel are only
+// links (--flat-playlist), so nil means "not a post".
+func postItems(info *rawInfo) []*ProbeResult {
+	if len(info.Entries) == 0 {
+		return nil
 	}
+	items := make([]*ProbeResult, 0, len(info.Entries))
+	for i, e := range info.Entries {
+		index := i + 1
+		if i < len(info.RequestedEntries) && info.RequestedEntries[i] >= 1 {
+			index = int(info.RequestedEntries[i])
+		}
+		var item *ProbeResult
+		switch {
+		case e == nil: // yt-dlp could not read it; usually a photo
+			item = baseResult(&rawInfo{})
+		case e.Type != "" && e.Type != "video":
+			return nil
+		default:
+			if e.PlaylistIndex >= 1 {
+				index = int(e.PlaylistIndex)
+			}
+			item = mediaResult(e)
+		}
+		item.Index = index
+		items = append(items, item)
+	}
+	return items
+}
+
+// mediaResult summarizes one video: its formats, audio tracks and subtitles.
+func mediaResult(info *rawInfo) *ProbeResult {
+	res := baseResult(info)
 
 	type track struct {
 		label    string
@@ -924,7 +1029,7 @@ func parseProbe(data []byte) (*ProbeResult, error) {
 	}
 	res.Subtitles = subtitleList(info.Subtitles)
 	res.AutoCaptions = subtitleList(info.AutoCaptions)
-	return res, nil
+	return res
 }
 
 func subtitleList(m map[string][]rawSub) []SubInfo {
@@ -1040,8 +1145,10 @@ func (p *Prober) probe(ctx context.Context, u string) (*ProbeResult, error) {
 
 	runCtx, cancel := context.WithTimeout(ctx, p.cfg.probeTimeout)
 	defer cancel()
-	args := []string{"--ignore-config", "--no-playlist", "--flat-playlist", "--playlist-items", "1",
-		"--dump-single-json", "--socket-timeout", "20"}
+	// Photos in a post make yt-dlp report errors for those items; with
+	// --ignore-errors the post's videos still come back.
+	args := []string{"--ignore-config", "--no-playlist", "--flat-playlist", "--ignore-errors",
+		"--playlist-items", "1:" + strconv.Itoa(maxPostItems), "--dump-single-json", "--socket-timeout", "20"}
 	args = append(args, p.cfg.ExtraArgs...)
 	args = append(args, "--", u)
 	cmd := exec.CommandContext(runCtx, p.cfg.YtDlpPath, args...)
@@ -1064,11 +1171,20 @@ func (p *Prober) probe(ctx context.Context, u string) (*ProbeResult, error) {
 		return nil, ctx.Err()
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		return nil, &userError{504, M("timed out while reading the link, try again")}
-	case waitErr != nil:
-		return nil, &userError{502, lastErrorMsg(stderr.String(), M("yt-dlp could not read this link"))}
 	}
 	res, err := parseProbe(stdout.buf.Bytes())
-	if err != nil {
+	switch {
+	case errors.Is(err, errPostWithoutVideo):
+		return nil, err
+	case waitErr != nil && (err != nil || len(res.Items) == 0):
+		// Only a post survives failed items; otherwise yt-dlp printed "null".
+		msg := lastErrorMsg(stderr.String(), M("yt-dlp could not read this link"))
+		if msg.final() {
+			// The page then doesn't suggest trying the download anyway.
+			return nil, &userError{http.StatusUnprocessableEntity, msg}
+		}
+		return nil, &userError{502, msg}
+	case err != nil:
 		return nil, &userError{502, msgOf(err)}
 	}
 	p.store(u, res)

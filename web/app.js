@@ -76,6 +76,9 @@
 
   const zeroBytes = () => '0 ' + t('B');
 
+  // sentence makes "the server is busy" read "The server is busy."
+  const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?…]$/.test(s) ? '' : '.');
+
   function fmtClock(sec) {
     sec = Math.max(0, Math.round(sec));
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -153,6 +156,11 @@
   let probeTimer = 0;
   let blocked = false; // the probe says this link can't be downloaded
   let prefQuality = '1080';
+  let itemIdx = 0; // the chosen item of a post with several (Instagram)
+
+  // media is the video the choices are about: the link's, or the chosen item of a post.
+  const media = () => (probe && probe.items ? probe.items[itemIdx] : probe);
+  const hasMedia = (m) => m.video_formats.length + m.audio_formats.length > 0;
 
   function setStatus(text, kind) {
     const s = $('status');
@@ -354,11 +362,12 @@
   }
 
   function estimateBytes() {
-    if (!probe || probe.is_playlist) return 0;
-    const dur = probe.duration || 0;
-    const vids = probe.video_formats || [];
-    const auds = probe.audio_formats || [];
-    const original = (probe.audio_tracks || []).find((tk) => tk.original);
+    const m = media();
+    if (!m || probe.is_playlist) return 0;
+    const dur = m.duration || 0;
+    const vids = m.video_formats || [];
+    const auds = m.audio_formats || [];
+    const original = (m.audio_tracks || []).find((tk) => tk.original);
     const lang = $('lang').value || (original ? original.lang : '');
     const xa = $('xaudio').value;
     const byId = (list, id) => list.find((f) => f.id === id) || null;
@@ -455,16 +464,72 @@
       renderProbe();
     } catch (e) {
       if (seq !== probeSeq || e.name === 'AbortError') return;
-      setStatus(e.status >= 500 ? t('{error}. You can still try to download it.', { error: e.message }) : e.message, 'error');
+      // After a hiccup of the server or the site (5xx) the download may still
+      // work; 4xx means the link itself can't be downloaded.
+      setStatus(e.status >= 500 ? t('{error} You can still try to download it.', { error: sentence(e.message) }) : e.message, 'error');
     } finally {
       if (seq === probeSeq) probeCtl = null;
     }
+  }
+
+  function showThumb(src) {
+    const img = $('thumb');
+    if (src) {
+      img.src = src;
+      img.hidden = false;
+    } else {
+      img.removeAttribute('src');
+      img.hidden = true;
+    }
+  }
+
+  // fillItems offers the items of a post with several (an Instagram carousel).
+  function fillItems(info) {
+    const field = $('item-field');
+    const sel = $('item');
+    field.hidden = !(info && info.items);
+    if (field.hidden) {
+      sel.replaceChildren();
+      return;
+    }
+    sel.replaceChildren(...info.items.map((it, i) => {
+      let text;
+      if (it.video_formats.length) {
+        text = it.duration ? t('{n}. Video, {time}', { n: it.index, time: fmtClock(it.duration) }) : t('{n}. Video', { n: it.index });
+      } else if (it.audio_formats.length) {
+        text = t('{n}. Sound only', { n: it.index });
+      } else {
+        text = t('{n}. Photo, can’t be downloaded', { n: it.index });
+      }
+      return el('option', { value: String(i), text, disabled: !hasMedia(it) });
+    }));
+    sel.value = String(itemIdx);
+  }
+
+  // renderMedia fills the choices for the current video (see media).
+  function renderMedia() {
+    const m = media();
+    fillQuality(m ? m.heights : []);
+    fillTracks(m ? m.audio_tracks : []);
+    fillSubs(m ? m.subtitles : [], m ? m.auto_captions : []);
+    fillExpert(m ? m.video_formats : [], m ? m.audio_formats : [], m ? m.audio_tracks : []);
+    // SponsorBlock only knows YouTube videos.
+    $('o-sb').disabled = !!(probe && probe.site) && !probe.site.startsWith('youtube');
+    if (!blocked) setStatus('');
+    if (m && !m.video_formats.length && m.audio_formats.length) {
+      // A TikTok slideshow and the like: there is only sound.
+      form.querySelector('input[name=mode][value=audio]').checked = true;
+      setStatus(t('This has no video, only sound.'));
+    }
+    syncMode();
   }
 
   function renderProbe() {
     const info = probe;
     $('preview').hidden = !info;
     blocked = false;
+    itemIdx = info && info.items ? Math.max(0, info.items.findIndex(hasMedia)) : 0;
+    fillItems(info);
     if (info) {
       $('p-title').textContent = info.title || info.id || t('Untitled');
       const meta = [];
@@ -473,15 +538,9 @@
       if (info.is_playlist) {
         meta.push(info.playlist_count ? t('playlist, {n} {n|video|videos}', { n: info.playlist_count }) : t('playlist'));
       }
+      if (info.items) meta.push(t('{n} {n|item|items} in the post', { n: info.items.length }));
       $('p-meta').textContent = meta.join(' · ');
-      const img = $('thumb');
-      if (info.thumbnail) {
-        img.src = info.thumbnail;
-        img.hidden = false;
-      } else {
-        img.removeAttribute('src');
-        img.hidden = true;
-      }
+      showThumb(info.items ? media().thumbnail || info.thumbnail : info.thumbnail);
       let warn = '';
       if (info.is_playlist) warn = t('This is a playlist or channel link. Open one video and copy its link instead.');
       else if (info.is_live) warn = t('This is a live stream. It can be downloaded after the broadcast has ended.');
@@ -493,11 +552,7 @@
       setStatus(warn, warn ? 'error' : '');
     }
     goBtn.disabled = blocked;
-    fillQuality(info ? info.heights : []);
-    fillTracks(info ? info.audio_tracks : []);
-    fillSubs(info ? info.subtitles : [], info ? info.auto_captions : []);
-    fillExpert(info ? info.video_formats : [], info ? info.audio_formats : [], info ? info.audio_tracks : []);
-    syncMode();
+    renderMedia();
   }
 
   // ---------- submit ----------
@@ -530,7 +585,8 @@
       trim_end: $('t-end').value.trim(),
       embed_metadata: $('o-meta').checked,
       embed_thumbnail: $('o-thumb').checked,
-      sponsorblock: $('o-sb').checked,
+      sponsorblock: $('o-sb').checked && !$('o-sb').disabled,
+      item: probe && probe.items && probedURL === u ? probe.items[itemIdx].index : 0,
     };
     goBtn.disabled = true;
     setFormMsg(t('Adding…'), 'busy');
@@ -757,6 +813,11 @@
     });
   }
   for (const id of ['lang', 'xvideo', 'xaudio']) $(id).addEventListener('change', syncMode);
+  $('item').addEventListener('change', () => {
+    itemIdx = Number($('item').value) || 0;
+    showThumb(media().thumbnail || probe.thumbnail);
+    renderMedia();
+  });
   for (const id of ['t-start', 't-end']) $(id).addEventListener('input', updateEstimate);
   for (const id of ['o-meta', 'o-thumb', 'o-sb']) $(id).addEventListener('change', savePrefs);
   $('thumb').addEventListener('error', () => { $('thumb').hidden = true; });

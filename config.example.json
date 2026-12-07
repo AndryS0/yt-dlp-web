@@ -18,7 +18,7 @@
   "yt_dlp_path": "yt-dlp",
   "ffmpeg_location": "",
   "extra_args": [],
-  "allowed_hosts": ["youtube.com", "youtu.be", "youtube-nocookie.com"],
+  "allowed_hosts": ["youtube.com", "youtu.be", "youtube-nocookie.com", "tiktok.com", "instagram.com"],
 
   "max_concurrent_downloads": 2,
   "max_concurrent_probes": 2,

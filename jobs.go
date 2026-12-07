@@ -392,7 +392,7 @@ func (m *Manager) fetchInfo(ctx context.Context, j *Job) ([]byte, *selectionInfo
 		}
 		return nil, nil, errors.New(msg)
 	}
-	data := stdout.buf.Bytes()
+	data := onlyEntry(stdout.buf.Bytes())
 	sel, err := parseSelection(data)
 	if err != nil {
 		return nil, nil, err

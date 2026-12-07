@@ -250,37 +250,59 @@ func humanDurationIn(lang string, d time.Duration) string {
 	return d.String()
 }
 
-// toolErrors recognizes yt-dlp's most common complaints, so that they can be
-// explained in the visitor's language. English visitors see yt-dlp's own
-// words. More specific patterns come first.
-var toolErrors = []struct {
+// toolErrors recognizes the most common complaints of yt-dlp and the sites,
+// which are long and technical (Instagram's mention command-line options),
+// and explains them in the visitor's language. yt-dlp's own words stay in the
+// job's details. More specific patterns come first.
+var toolErrors = []knownError{
+	{regexp.MustCompile(`(?i)not a bot`), N("YouTube wants the server to confirm it is not a bot. Try again later."), false},
+	{regexp.MustCompile(`(?i)ip address is blocked`), N("The site blocks the server's IP address. Try again later."), false},
+	{regexp.MustCompile(`(?i)confirm your age|age.restricted|inappropriate for some users|not be comfortable for some audiences`), N("This video is only shown to signed-in adults."), true},
+	{regexp.MustCompile(`(?i)private video|video is private|do not have permission to view|account is private`), N("This video is private."), true},
+	{regexp.MustCompile(`(?i)members.only|channel's members|join this channel`), N("This video is only for the channel's members."), true},
+	{regexp.MustCompile(`(?i)login required|log ?in (for access|to access|into an account)|registered users|requiring login|login page|rate.?limit|empty media response`), N("The site wants a signed-in account for this. Ask the server owner to set up cookies."), false},
+	{regexp.MustCompile(`(?i)in your country|geo.?restrict`), N("This video is not available in the server's country."), true},
+	{regexp.MustCompile(`(?i)premieres in|live event will begin|will begin in`), N("This video has not been released yet."), true},
+	{regexp.MustCompile(`(?i)no video in this post`), N("This post has no video."), true},
+	{regexp.MustCompile(`(?i)requested format is not available`), N("The chosen quality or stream is not available for this video."), false},
+	{regexp.MustCompile(`(?i)http error 429|too many requests`), N("The site is limiting requests from this server. Try again later."), false},
+	{regexp.MustCompile(`(?i)unsupported url: \S*tiktok\.com/\S*/photo/`), N("TikTok photo posts can't be downloaded."), true},
+	{regexp.MustCompile(`(?i)unsupported url`), N("This link is not supported."), true},
+	{regexp.MustCompile(`(?i)incomplete youtube id|invalid youtube id`), N("The link seems to be cut off. Copy it again."), true},
+	{regexp.MustCompile(`(?i)unable to download (webpage|api page)|timed out|connection (reset|refused)|name resolution|getaddrinfo|network is unreachable`), N("The server could not reach the site. Try again later."), false},
+	{regexp.MustCompile(`(?i)video unavailable|video not available|no longer available|removed by the uploader|has been removed|account .*terminated`), N("This video is unavailable."), true},
+}
+
+type knownError struct {
 	re  *regexp.Regexp
 	msg string
-}{
-	{regexp.MustCompile(`(?i)not a bot`), N("YouTube wants the server to confirm it is not a bot. Try again later.")},
-	{regexp.MustCompile(`(?i)confirm your age|age.restricted|inappropriate for some users`), N("YouTube shows this video only to signed-in adults.")},
-	{regexp.MustCompile(`(?i)private video|video is private`), N("This video is private.")},
-	{regexp.MustCompile(`(?i)members.only|channel's members|join this channel`), N("This video is only for the channel's members.")},
-	{regexp.MustCompile(`(?i)in your country|geo.?restrict`), N("This video is not available in the server's country.")},
-	{regexp.MustCompile(`(?i)premieres in|live event will begin|will begin in`), N("This video has not been released yet.")},
-	{regexp.MustCompile(`(?i)requested format is not available`), N("The chosen quality or stream is not available for this video.")},
-	{regexp.MustCompile(`(?i)http error 429|too many requests`), N("YouTube is limiting requests from this server. Try again later.")},
-	{regexp.MustCompile(`(?i)unsupported url`), N("This link is not supported.")},
-	{regexp.MustCompile(`(?i)incomplete youtube id|invalid youtube id`), N("The link seems to be cut off. Copy it again.")},
-	{regexp.MustCompile(`(?i)unable to download (webpage|api page)|timed out|connection (reset|refused)|name resolution|getaddrinfo|network is unreachable`), N("The server could not reach YouTube. Try again later.")},
-	{regexp.MustCompile(`(?i)video unavailable|no longer available|removed by the uploader|has been removed|account .*terminated`), N("This video is unavailable.")},
+	// final: the link can't be downloaded from this server at all, so
+	// trying again won't help.
+	final bool
+}
+
+// knownToolError is the entry of toolErrors that explains text, or nil.
+func knownToolError(text string) *knownError {
+	for i := range toolErrors {
+		if toolErrors[i].re.MatchString(text) {
+			return &toolErrors[i]
+		}
+	}
+	return nil
 }
 
 func toolError(lang, text string) string {
-	if lang == defaultLang {
-		return text
-	}
-	for _, e := range toolErrors {
-		if e.re.MatchString(text) {
-			return tr(lang, e.msg)
-		}
+	if e := knownToolError(text); e != nil {
+		return tr(lang, e.msg)
 	}
 	return text
+}
+
+// final reports whether m is a complaint of yt-dlp which means that the link
+// can't be downloaded from this server at all.
+func (m Msg) final() bool {
+	e := knownToolError(m.text)
+	return m.raw && e != nil && e.final
 }
 
 // userError is an error whose message is meant for users. status is the
@@ -305,4 +327,12 @@ func msgOf(err error) Msg {
 		return ue.msg
 	}
 	return rawMsg(err.Error())
+}
+
+// orList joins names the way the language does: "YouTube, TikTok or Instagram".
+func orList(lang string, names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return M("{list} or {last}", "list", strings.Join(names[:len(names)-1], ", "), "last", names[len(names)-1]).In(lang)
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -80,7 +81,7 @@ func defaultConfig() Config {
 		DownloadDir:            "downloads",
 		RAMMax:                 "1G",
 		YtDlpPath:              "yt-dlp",
-		AllowedHosts:           []string{"youtube.com", "youtu.be", "youtube-nocookie.com"},
+		AllowedHosts:           []string{"youtube.com", "youtu.be", "youtube-nocookie.com", "tiktok.com", "instagram.com"},
 		MaxConcurrentDownloads: 2,
 		MaxConcurrentProbes:    2,
 		MaxQueuedJobs:          20,
@@ -276,4 +277,32 @@ func (c *Config) hostAllowed(host string) bool {
 		}
 	}
 	return false
+}
+
+// knownSites names the sites people know by name, for the page.
+var knownSites = []struct{ domain, name string }{
+	{"youtube.com", "YouTube"}, {"youtu.be", "YouTube"}, {"youtube-nocookie.com", "YouTube"},
+	{"tiktok.com", "TikTok"}, {"instagram.com", "Instagram"},
+}
+
+// siteNames lists the allowed sites for the page, such as YouTube, TikTok
+// and Instagram; nil when any site is allowed.
+func (c *Config) siteNames() []string {
+	if c.allowAllHosts {
+		return nil
+	}
+	var names []string
+	for _, h := range c.allowedHosts {
+		name := h
+		for _, k := range knownSites {
+			if h == k.domain || strings.HasSuffix(h, "."+k.domain) {
+				name = k.name
+				break
+			}
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }

@@ -218,9 +218,9 @@ func TestTranslate(t *testing.T) {
 		}
 	}
 
-	// yt-dlp's own errors: English as they are, known ones explained in Russian.
+	// yt-dlp's own errors: known ones explained, others as they are.
 	private := rawMsg("Video unavailable. This video is private")
-	if got := private.In("en"); got != "Video unavailable. This video is private" {
+	if got := private.In("en"); got != "This video is private." {
 		t.Errorf("en: %q", got)
 	}
 	if got := private.In("ru"); got != "Это видео закрыто (приватное)." {
@@ -312,8 +312,8 @@ func TestRussianPageAndAPI(t *testing.T) {
 		t.Errorf("trim error: %d %s", rec.Code, rec.Body)
 	}
 
-	// Jobs: summary and errors in the visitor's language; yt-dlp's errors
-	// stay as they are in English and are explained in Russian.
+	// Jobs: summary and errors in the visitor's language, including the
+	// explanation of a known yt-dlp error.
 	ok := submit(t, app, aliceBase, `{"url":"https://youtu.be/ok1","mode":"audio","audio_format":"mp3","audio_quality":"320","trim_start":"1:00"}`)
 	bad := submit(t, app, aliceBase, `{"url":"https://youtu.be/fail1"}`)
 	waitJob(t, m, "alice", ok, finished)
@@ -336,7 +336,7 @@ func TestRussianPageAndAPI(t *testing.T) {
 	if got := ruJobs[ok].Summary; got != "Аудио · MP3 320k · 1:00–конец" {
 		t.Errorf("Russian summary %q", got)
 	}
-	if got := enJobs[bad].Error; got != "Video unavailable. This video is private" {
+	if got := enJobs[bad].Error; got != "This video is private." {
 		t.Errorf("English error %q", got)
 	}
 	if got := ruJobs[bad].Error; got != "Это видео закрыто (приватное)." {

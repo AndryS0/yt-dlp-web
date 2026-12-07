@@ -1,6 +1,7 @@
 # yt-dlp-web
 
 A small web dashboard around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for a handful of friends.
+They paste a YouTube, TikTok or Instagram link and get the video, or just its sound.
 It is a single Go binary with no third-party Go dependencies and the page embedded.
 It runs on Linux, Windows and macOS.
 
@@ -14,7 +15,10 @@ Every other URL answers **403 Forbidden**: `/`, `/favicon.ico`, a wrong password
 
 ## What a friend can do
 
-- Paste a link. The page shows title, thumbnail and length, and estimates the file size.
+- Paste a link from YouTube, TikTok or Instagram. The page shows title, thumbnail and length,
+  and estimates the file size where the site reports it.
+- In an Instagram post with several videos (a carousel), pick the one to download.
+  Photos in the post are listed but can't be downloaded.
 - Pick **Video** (quality up to 4K/8K; MP4 "plays everywhere" or MKV "best quality") or **Audio only**
   (MP3, M4A, Opus, original, FLAC, WAV; bitrate for lossy formats).
 - **Advanced settings**:
@@ -22,7 +26,7 @@ Every other URL answers **403 Forbidden**: `/`, `/favicon.ico`, a wrong password
   - subtitles embedded into the file (uploaded and auto-generated)
   - only part of the video (start/end time)
   - embed title/artist/chapters and the thumbnail as cover art
-  - cut out sponsor segments with SponsorBlock
+  - cut out sponsor segments with SponsorBlock (YouTube only)
   - exact video and audio streams for experts
 - Watch progress, cancel, then **Save file**. Each friend sees only their own downloads.
   Files are deleted from the server after `file_retention` (default 24 h).
@@ -30,8 +34,9 @@ Every other URL answers **403 Forbidden**: `/`, `/favicon.ico`, a wrong password
 The last-used settings are remembered in the browser. The page works on phones and has a home-screen icon.
 
 The page speaks **English and Russian**. It follows the browser's language, and the EN/RU switch
-in the corner overrides that (the choice is kept in a cookie). Server messages are translated too,
-including the most common YouTube errors ("private video", "confirm you're not a bot"…).
+in the corner overrides that (the choice is kept in a cookie). Server messages are translated too.
+The most common errors of yt-dlp and the sites are explained in plain words ("This video is private.",
+"TikTok photo posts can't be downloaded."…); yt-dlp's own words stay in the download's **Details**.
 
 ## Security
 
@@ -42,9 +47,9 @@ including the most common YouTube errors ("private video", "confirm you're not a
   Scanners probing random paths are not counted, so a friend's browser never locks itself out.
 - **Nothing leaks the URL.** The server never logs request paths. Every response sends
   `Referrer-Policy: no-referrer`. The page loads no third-party scripts or styles
-  (strict Content-Security-Policy). YouTube thumbnails are loaded without a referrer.
-- **Only YouTube by default** (`allowed_hosts`). Friends can't use the server to fetch arbitrary URLs,
-  for example to reach your LAN.
+  (strict Content-Security-Policy). Thumbnails come straight from the sites, without a referrer.
+- **Only YouTube, TikTok and Instagram by default** (`allowed_hosts`). Friends can't use the server
+  to fetch arbitrary URLs, for example to reach your LAN.
 - **No command injection.** yt-dlp is run without a shell. Every option comes from a fixed list
   or is validated against a strict pattern. The link always comes after `--`, and user config files
   are ignored (`--ignore-config`).
@@ -104,7 +109,7 @@ With the systemd unit, a folder on another disk needs a few extra lines, see the
 
 `/dev/shm` is a RAM file system (tmpfs) on every Linux system, and the systemd unit allows it as is.
 Before downloading, the dashboard asks yt-dlp which streams it will fetch and how big they are.
-The download then reuses that answer, so YouTube is asked only once.
+The download then reuses that answer, so the site is asked only once.
 Merging or converting needs about twice the final size, and that much is reserved in the cache:
 
 | Final file | Where it is made |
@@ -119,6 +124,8 @@ Merging or converting needs about twice the final size, and that much is reserve
 - YouTube's sizes are sometimes wrong. If a download outgrows its share and the cache has no room
   left, it starts over on disk. The same happens if the RAM file system itself fills up.
   The friend only notices that it takes longer.
+- Instagram reports no sizes in advance, and neither does TikTok's sound for **Audio only**,
+  so these downloads are made on disk. They are usually a few MB.
 - The details log of each download says which way it went, for example "about 45 MB, working in RAM".
   The page footer shows how full the cache is.
 - **Memory limit:** files in tmpfs count as the service's memory. Raise `MemoryHigh` and `MemoryMax`
@@ -135,7 +142,7 @@ Merging or converting needs about twice the final size, and that much is reserve
 
 ## Requirements on the server
 
-- **yt-dlp**, kept up to date. YouTube changes often, and old versions break.
+- **yt-dlp**, kept up to date. The sites change often, and old versions break.
   The official release binary is easiest:
   `sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && sudo chmod a+rx /usr/local/bin/yt-dlp`.
   Update it regularly, for example with a daily root cron job running `yt-dlp -U`.
@@ -248,7 +255,7 @@ Durations accept `90s`, `6h` or `2d`. `0` means no limit where that makes sense.
 | `yt_dlp_path` | `yt-dlp` | yt-dlp executable. |
 | `ffmpeg_location` | empty | Passed as `--ffmpeg-location` if set. |
 | `extra_args` | `[]` | Extra yt-dlp arguments from you (never from users), e.g. `["--cookies", "/var/lib/yt-dlp-web/cookies.txt"]`. |
-| `allowed_hosts` | YouTube domains | Link hosts users may download from (subdomains included). `"*"` allows anything, including your LAN. |
+| `allowed_hosts` | YouTube, TikTok and Instagram domains | Link hosts users may download from (subdomains included). `"*"` allows anything, including your LAN. The link box names the allowed sites. |
 | `max_concurrent_downloads` | `2` | yt-dlp downloads running at once. |
 | `max_concurrent_probes` | `2` | Link lookups (title/formats) running at once. |
 | `max_queued_jobs` | `20` | Waiting downloads for all users together. |
@@ -269,6 +276,19 @@ Durations accept `90s`, `6h` or `2d`. `0` means no limit where that makes sense.
   `/var/lib/yt-dlp-web/cookies.txt`, and set `"extra_args": ["--cookies", "/var/lib/yt-dlp-web/cookies.txt"]`.
 - **"n challenge solving failed" in the details log, missing qualities, or downloads stuck at "Downloading…"**:
   update yt-dlp (`yt-dlp -U`) and make sure Deno is installed and on the `PATH`.
+- **"links from www.tiktok.com are not allowed on this server"** after an update: your `config.json`
+  lists `allowed_hosts` itself. Add `"tiktok.com"` and `"instagram.com"` to the list.
+- **Instagram: "The site wants a signed-in account for this"**: Instagram limits anonymous access,
+  especially from server IP addresses, and some posts need an account anyway. Add cookies of an
+  Instagram account (a secondary one is wise) as described for YouTube above. One `cookies.txt`
+  can hold the cookies of several sites.
+- **"The site blocks the server's IP address"** or **"not available in the server's country"**:
+  let yt-dlp go through a proxy in another country, e.g. `"extra_args": ["--proxy", "socks5://127.0.0.1:1080"]`.
+- **TikTok photo posts** (slideshows) can't be downloaded: yt-dlp doesn't support them.
+- **TikTok's Audio only differs from the video**: it saves the post's sound, the track named under
+  the video, as `yt-dlp -x` does. When the video has its own sound, that is the same sound, often in
+  better quality than inside the video file. When a video uses a song from TikTok's library, you get
+  that song, which may not match what the video plays, for example without a voice-over.
 - **"Access denied"** on a friend's phone: they opened a truncated link, or their IP was blocked
   after wrong attempts (wait an hour or restart the service).
 - **Details** under each download shows the last lines of yt-dlp's output (server paths removed).

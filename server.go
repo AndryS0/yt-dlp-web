@@ -189,6 +189,7 @@ type pageData struct {
 	Lang        string
 	Languages   []langChoice
 	Catalog     map[string]string // translations for the page script
+	Sites       string            // the allowed sites, e.g. "YouTube, TikTok or Instagram"
 	MaxFileSize int64
 	MaxDuration int64
 	MaxFileText string
@@ -207,6 +208,7 @@ func (d pageData) T(text string, args ...any) string { return tr(d.Lang, text, a
 func (a *App) servePage(w http.ResponseWriter, user, base, lang string) {
 	data := pageData{
 		Base: base, Login: user, Version: a.assetVer, Lang: lang, Catalog: catalogs[lang],
+		Sites:       orList(lang, a.cfg.siteNames()),
 		MaxFileSize: a.cfg.maxFileSize, MaxDuration: int64(a.cfg.maxDuration.Seconds()),
 		MaxFileText: M("no limit").In(lang), Retention: humanDurationIn(lang, a.cfg.retention),
 	}
